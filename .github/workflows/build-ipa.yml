@@ -9,7 +9,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15-intel  # arm64 macOS runners were stuck in queue (Dec 2026)
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
