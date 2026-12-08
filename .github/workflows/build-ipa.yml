@@ -1,0 +1,54 @@
+# Builds an unsigned .ipa on a free GitHub macOS runner.
+# Install it on an iPhone with Sideloadly (it signs the app with your own Apple ID).
+name: Build iPhone app
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache models
+        id: models
+        uses: actions/cache@v4
+        with:
+          path: PitchLensDockKit/Models
+          key: models-${{ hashFiles('scripts/fetch-models.sh', 'scripts/export-person-models.py') }}
+
+      - name: Fetch and export models
+        if: steps.models.outputs.cache-hit != 'true'
+        run: scripts/fetch-models.sh
+
+      - name: Core checks
+        run: swift run --package-path DockKitCore MotorControllerChecks
+
+      - name: Build app (unsigned)
+        run: |
+          xcodebuild -version
+          xcodebuild -project PitchLensDockKit.xcodeproj \
+            -scheme PitchLensDockKit -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+
+      - name: Package .ipa
+        run: |
+          mkdir -p Payload
+          cp -R DerivedData/Build/Products/Release-iphoneos/*.app Payload/
+          zip -qry HoopCam.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HoopCam-ipa
+          path: HoopCam.ipa
+          retention-days: 30
