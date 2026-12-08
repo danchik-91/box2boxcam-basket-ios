@@ -13,123 +13,123 @@ struct AdvancedSettingsView: View {
     private var settings: some View {
         NavigationStack {
             Form {
-                Section("Caméra") {
-                    Picker("Modèle de détection", selection: Binding(get: { model.camera.detectorProfile },
+                Section("Camera") {
+                    Picker("Detection model", selection: Binding(get: { model.camera.detectorProfile },
                         set: { model.setDetectorProfile($0) })) {
                         ForEach(BallDetectorProfile.allCases) { profile in Text(profile.title).tag(profile) }
                     }
-                    LabeledContent("Vitesse maximale", value: String(format: "%.2f rad/s", model.speed))
+                    LabeledContent("Maximum speed", value: String(format: "%.2f rad/s", model.speed))
                     Slider(value: $model.speed, in: 0.05...0.30, step: 0.01)
                     LabeledContent("Zoom", value: String(format: "×%.1f", model.camera.zoomFactor))
-                    Button(model.camera.facing == .back ? "Passer à la caméra avant" : "Passer à la caméra arrière") {
+                    Button(model.camera.facing == .back ? "Switch to the front camera" : "Switch to the back camera") {
                         Task { await model.setCameraFacing(model.camera.facing == .back ? .front : .back) }
                     }.disabled(model.isRecordingMatch || model.isChangingCamera || model.camera.isZooming)
                 }
-                Section("Suivi") {
+                Section("Tracking") {
                     Text(model.detectionPerformance).font(.caption.monospacedDigit())
                     Text(model.detectionSummary).font(.caption)
                     if !model.recordingMessage.isEmpty { Text(model.recordingMessage).font(.caption) }
-                    Text("Pince l’image à deux doigts pour zoomer. Le suivi passe en pause pendant le réglage ; touche Suivre pour reprendre.").font(.caption)
-                    Toggle("Hybride : ballon + joueurs", isOn: $model.useHybrid)
+                    Text("Pinch the image to zoom. Tracking pauses while you adjust; tap Track to resume.").font(.caption)
+                    Toggle("Hybrid: ball + players", isOn: $model.useHybrid)
                     Text(model.camera.detectorProfile.description).font(.caption)
-                    Toggle("Fenêtre locale autour du ballon", isOn: $model.useLocalSearchWindow)
-                    Text("Expérimental, non validé sur iPhone. Analyse 960 × 960 px natifs autour du ballon suivi ; image entière une analyse sur 5 et après 2 analyses locales sans ballon.").font(.caption)
-                    Toggle("Ignorer les objets immobiles", isOn: $model.ignoreStaticCandidates)
-                    Text("Expérimental, non validé sur iPhone. Ignore une détection restée plus de 0,5 s au même endroit du décor (projecteur, marque, ballon ou sac au bord du terrain), en tenant compte du mouvement de la caméra. Un ballon arrêté pour un coup de pied arrêté est ignoré jusqu’à ce qu’il bouge.").font(.caption)
-                    Toggle("Exposition courte", isOn: $model.useShortExposure)
-                    Text("Expérimental, non validé sur iPhone. Limite l’exposition automatique à 1/250 s pour réduire le flou du ballon ; l’image peut être plus sombre ou plus bruitée la nuit.").font(.caption)
-                    Toggle("Fiabilité pondérée par le score", isOn: $model.hybridConfidenceWeighting)
-                    Text("Expérimental, non validé sur iPhone, mode hybride seulement. Multiplie la fiabilité du ballon par le score moyen du détecteur sur la piste (0 à 25 %, plein à 60 %) : un objet détecté en continu avec un score moyen ne prend plus la main ; un ballon déjà suivi tolère une baisse passagère du score.").font(.caption)
-                    Toggle("Rester avec le groupe", isOn: $model.hybridStayWithGroup)
-                    Text("Expérimental, non validé sur iPhone, mode hybride seulement. Quand les joueurs guident, réduit l’avance si une partie du groupe sort du cadre et revient vers le groupe s’il n’en reste qu’une poignée.").font(.caption)
-                    Toggle("Zoom automatique", isOn: $model.useAutoZoom)
-                    Text("Expérimental, non validé sur iPhone, mode hybride et suivi actif seulement. Resserre lentement (jusqu’à 2 fois le zoom choisi) quand le ballon est suivi de façon fiable et stable depuis 0,8 s, tient le zoom sur une brève perte et élargit vite quand le ballon est perdu ; sinon cadre prudemment le groupe de joueurs visible. Pincer l’image reprend la main : le nouveau zoom devient le cadrage large.").font(.caption)
-                    Text(model.useHybrid ? (model.hybridDecision?.reason ?? "Analyse hybride en attente…") : model.ballMessage).font(.caption)
+                    Toggle("Local window around the ball", isOn: $model.useLocalSearchWindow)
+                    Text("Experimental, not validated on iPhone. Analyses 960 × 960 native pixels around the tracked ball; the whole image one analysis in 5 and after 2 local analyses without a ball.").font(.caption)
+                    Toggle("Ignore still objects", isOn: $model.ignoreStaticCandidates)
+                    Text("Experimental, not validated on iPhone. Ignores a detection that stays more than 0.5 s at the same place in the scene (floodlight, marking, ball or bag at the edge), taking camera motion into account. A ball stopped for a set piece is ignored until it moves.").font(.caption)
+                    Toggle("Short exposure", isOn: $model.useShortExposure)
+                    Text("Experimental, not validated on iPhone. Limits auto exposure to 1/250 s to reduce ball blur; the image may be darker or noisier at night.").font(.caption)
+                    Toggle("Score-weighted reliability", isOn: $model.hybridConfidenceWeighting)
+                    Text("Experimental, not validated on iPhone, hybrid mode only. Multiplies the ball reliability by the detector's mean score on the track (0 up to 25 %, full at 60 %): an object detected continuously with an average score no longer takes over; a ball already tracked tolerates a short score dip.").font(.caption)
+                    Toggle("Stay with the group", isOn: $model.hybridStayWithGroup)
+                    Text("Experimental, not validated on iPhone, hybrid mode only. When players guide, reduces the lead if part of the group leaves the frame, and returns to the group if only a handful remain.").font(.caption)
+                    Toggle("Automatic zoom", isOn: $model.useAutoZoom)
+                    Text("Experimental, not validated on iPhone, hybrid mode with tracking on only. Slowly tightens (up to 2× the chosen zoom) when the ball has been tracked reliably for 0.8 s, holds the zoom on a brief loss and widens fast when the ball is lost; otherwise frames the visible players carefully. Pinching the image takes over: the new zoom becomes the wide framing.").font(.caption)
+                    Text(model.useHybrid ? (model.hybridDecision?.reason ?? "Hybrid analysis pending…") : model.ballMessage).font(.caption)
                     if let blocker = model.followStartBlocker, !model.isFollowing { Text(blocker).font(.caption).foregroundStyle(.secondary) }
-                    Toggle("Repère et trace du ballon", isOn: $model.showBallTrail)
+                    Toggle("Ball marker and trail", isOn: $model.showBallTrail)
                     if model.useHybrid {
-                        LabeledContent("Acquérir une piste", value: "\(Int(model.hybridAcquire * 100)) % de fiabilité")
+                        LabeledContent("Acquire a track", value: "\(Int(model.hybridAcquire * 100)) % reliability")
                         Slider(value: $model.hybridAcquire, in: 0.50...0.95, step: 0.05)
-                        LabeledContent("Abandonner une piste", value: "\(Int(model.hybridRetain * 100)) % de fiabilité")
+                        LabeledContent("Drop a track", value: "\(Int(model.hybridRetain * 100)) % reliability")
                         Slider(value: $model.hybridRetain, in: 0.10...0.40, step: 0.05)
-                        Text("La fiabilité mesure la continuité et la cohérence de la piste. Les propositions YOLO sont admises à partir de 10 %. Les joueurs prennent le relais pendant les pertes.").font(.caption)
+                        Text("Reliability measures the continuity and consistency of the track. YOLO proposals are accepted from 10 %. Players take over during losses.").font(.caption)
                     } else {
-                    Toggle("Anticiper le mouvement", isOn: $model.anticipateBall)
+                    Toggle("Anticipate motion", isOn: $model.anticipateBall)
                     if model.anticipateBall {
                         LabeledContent("Avance", value: "\(Int(model.anticipationSeconds * 1000)) ms")
                         Slider(value: $model.anticipationSeconds, in: 0...0.06, step: 0.01)
                     }
-                    LabeledContent("Confiance minimale", value: "\(Int(model.confidenceThreshold * 100)) %")
+                    LabeledContent("Minimum confidence", value: "\(Int(model.confidenceThreshold * 100)) %")
                     Slider(value: $model.confidenceThreshold, in: 0.15...0.75, step: 0.05)
                     }
-                    LabeledContent("Tolérance au centre", value: String(format: "%.1f %%", model.deadZone * 100))
+                    LabeledContent("Center tolerance", value: String(format: "%.1f %%", model.deadZone * 100))
                     Slider(value: $model.deadZone, in: 0...0.05, step: 0.005)
-                    if model.selectionLocation != nil { Button("Choix automatique du ballon") { model.clearBallSelection() } }
-                    Text("Touche le ballon dans l’image pour le choisir.").font(.caption)
+                    if model.selectionLocation != nil { Button("Automatic ball choice") { model.clearBallSelection() } }
+                    Text("Tap the ball in the image to choose it.").font(.caption)
                 }
-                Section("Limite d’angle") {
-                    Toggle("Limite d’angle", isOn: $model.useAngleLimits)
-                    Text("Expérimental, non validé sur l’Osmo. Le suivi ne tourne jamais au-delà des limites enregistrées et ralentit dans les 5° qui les précèdent ; le retour vers le terrain reste libre. Oriente l’Osmo avec les flèches du contrôle manuel, puis enregistre chaque limite. Les limites sont effacées à chaque connexion de l’Osmo.").font(.caption)
+                Section("Angle limit") {
+                    Toggle("Angle limit", isOn: $model.useAngleLimits)
+                    Text("Experimental, not validated on the gimbal. Tracking never turns beyond the saved limits and slows down in the 5° before them; turning back toward the court stays free. Aim the gimbal with the manual control arrows, then save each limit. Limits are cleared every time the gimbal connects.").font(.caption)
                     if model.useAngleLimits {
-                        Button("Définir la limite gauche") { model.setAngleLimit(.left) }.disabled(model.standPosition == nil)
-                        Button("Définir la limite droite") { model.setAngleLimit(.right) }.disabled(model.standPosition == nil)
-                        Button("Définir la limite basse") { model.setAngleLimit(.low) }.disabled(model.standPosition == nil)
+                        Button("Set the left limit") { model.setAngleLimit(.left) }.disabled(model.standPosition == nil)
+                        Button("Set the right limit") { model.setAngleLimit(.right) }.disabled(model.standPosition == nil)
+                        Button("Set the low limit") { model.setAngleLimit(.low) }.disabled(model.standPosition == nil)
                         if model.leftYawLimit != nil || model.rightYawLimit != nil || model.lowPitchLimit != nil {
-                            Button("Effacer les limites", role: .destructive) { model.clearAngleLimits() }
+                            Button("Clear the limits", role: .destructive) { model.clearAngleLimits() }
                         }
                         Text(angleLimitsSummary).font(.caption.monospacedDigit())
                     }
                 }
-                Section("Moments à revoir") {
-                    Toggle("Repérage automatique des moments", isOn: $model.autoHighlights)
-                    Text("Pendant l’enregistrement, marque au plus un moment toutes les 8 s : ballon rapide pendant 0,5 s, ou ballon retrouvé de façon fiable après 3 s de perte. Le bouton « À revoir » marque un moment à la main. Les repères sont dans events.jsonl et highlights.json, à côté de la vidéo.").font(.caption)
+                Section("Moments to review") {
+                    Toggle("Automatic moment marking", isOn: $model.autoHighlights)
+                    Text("While recording, marks at most one moment every 8 s: a fast ball for 0.5 s, or a ball found again reliably after 3 s lost. The « Review » button marks a moment by hand. Markers are in events.jsonl and highlights.json, next to the video.").font(.caption)
                 }
-                Section("Diagnostic visuel") {
-                    Toggle("Boîtes et scores YOLO", isOn: $model.showDetectionBoxes)
-                    Toggle("Squelettes des joueurs", isOn: $model.showSkeletons)
-                    Toggle("Orientations corporelles", isOn: $model.showBodyOrientations)
-                    Toggle("Cible choisie et cible joueurs", isOn: $model.showDecisionTarget)
+                Section("Visual diagnostics") {
+                    Toggle("YOLO boxes and scores", isOn: $model.showDetectionBoxes)
+                    Toggle("Player skeletons", isOn: $model.showSkeletons)
+                    Toggle("Body orientations", isOn: $model.showBodyOrientations)
+                    Toggle("Chosen target and players target", isOn: $model.showDecisionTarget)
                     Text(model.hybridPerformance).font(.caption)
                     if let decision = model.hybridDecision {
                         Text(decision.reason).font(.caption)
-                        Text(String(format: "Continuité %.0f %% · poids ballon %.0f %% · %d corps alignés",
+                        Text(String(format: "Continuity %.0f %% · ball weight %.0f %% · %d bodies aligned",
                             decision.reliability * 100, decision.ballWeight * 100, decision.orientationSupport)).font(.caption)
                         if let inView = decision.groupInView, let peak = decision.groupPeak {
-                            Text("\(decision.mode) · \(inView) joueurs visibles · pic récent \(peak)").font(.caption)
+                            Text("\(decision.mode) · \(inView) players visible · recent peak \(peak)").font(.caption)
                         }
-                        Text(decision.motionCompensated ? "Déplacement de l’image compensé" : "Recalage de l’image en attente")
+                        Text(decision.motionCompensated ? "Image motion compensated" : "Image registration pending")
                             .font(.caption)
                     }
-                    Text("Jaune : ballon suivi (anneau plein), trace et orientations retenues. Blanc : ballon incertain, squelettes, orientations ambiguës (pâles), cible choisie (croix) et cible joueurs (losange). Pointillés : propositions YOLO. Les scores YOLO et la continuité de piste sont distincts.").font(.caption)
+                    Text("Yellow: tracked ball (full ring), trail and kept orientations. White: uncertain ball, skeletons, ambiguous orientations (faint), chosen target (cross) and players target (diamond). Dotted: YOLO proposals. YOLO scores and track continuity are separate.").font(.caption)
                 }
                 Section("Connexion") {
                     Text(model.connectionMessage)
-                    Button("Reconnecter l’Osmo") { model.reconnect() }.disabled(model.isRecordingMatch)
+                    Button("Reconnect the gimbal") { model.reconnect() }.disabled(model.isRecordingMatch)
                     Text(model.camera.message).font(.caption)
                 }
                 Section {
-                    DisclosureGroup("Contrôle manuel et axes") {
+                    DisclosureGroup("Manual control and axes") {
                         HStack {
                             direction("arrow.left", .left)
                             direction("arrow.up", .up)
                             direction("arrow.down", .down)
                             direction("arrow.right", .right)
                         }
-                        LabeledContent("Durée d’impulsion", value: String(format: "%.1f s", model.pulseSeconds))
+                        LabeledContent("Pulse duration", value: String(format: "%.1f s", model.pulseSeconds))
                         Slider(value: $model.pulseSeconds, in: 0.1...1, step: 0.1)
-                        Toggle("Inverser gauche / droite", isOn: $model.invertYaw)
-                        Toggle("Inverser haut / bas", isOn: $model.invertPitch)
-                        Button("Contrôle manuel") { model.prepareManualControl() }
-                        Button("Suivi Apple") { model.enableSystemTracking() }
+                        Toggle("Invert left / right", isOn: $model.invertYaw)
+                        Toggle("Invert up / down", isOn: $model.invertPitch)
+                        Button("Manual control") { model.prepareManualControl() }
+                        Button("Apple tracking") { model.enableSystemTracking() }
                     }
-                    DisclosureGroup("Journal et diagnostic") {
+                    DisclosureGroup("Log and diagnostics") {
                         Text(model.telemetry).font(.caption.monospaced())
                         Text(model.detectionDiagnostic).font(.caption.monospaced()).textSelection(.enabled)
-                        ShareLink(item: model.diagnosticText) { Label("Partager le journal", systemImage: "square.and.arrow.up") }
-                        Button("Capturer l’image analysée") { Task { await model.captureDiagnosticFrame() } }
+                        ShareLink(item: model.diagnosticText) { Label("Share the log", systemImage: "square.and.arrow.up") }
+                        Button("Capture the analysed image") { Task { await model.captureDiagnosticFrame() } }
                             .disabled(model.isRecordingMatch || model.isCapturing || !model.camera.isRunning)
                         if let snapshot = model.diagnosticSnapshot {
-                            ShareLink(items: [snapshot.imageURL, snapshot.reportURL]) { Text("Partager la capture") }
+                            ShareLink(items: [snapshot.imageURL, snapshot.reportURL]) { Text("Share the capture") }
                         }
                         ForEach(model.logs.suffix(12).reversed()) { entry in
                             Text(entry.message).font(.caption2).textSelection(.enabled)
@@ -139,8 +139,8 @@ struct AdvancedSettingsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(PL.ground)
-            .navigationTitle("Réglages avancés")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Fermer") { dismiss() } } }
+            .navigationTitle("Advanced settings")
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close") { dismiss() } } }
         }
         .tint(PL.neon)
         .preferredColorScheme(.dark)
@@ -148,10 +148,10 @@ struct AdvancedSettingsView: View {
 
     private var angleLimitsSummary: String {
         func degrees(_ value: Double?) -> String { value.map { String(format: "%.1f°", $0 * 180 / .pi) } ?? "—" }
-        let current = model.standPosition.map { String(format: "Osmo : lacet %.1f° · inclinaison %.1f°", $0.yaw * 180 / .pi, $0.pitch * 180 / .pi) }
-            ?? "Position de l’Osmo inconnue (télémétrie en attente)"
-        var text = "Gauche \(degrees(model.leftYawLimit)) · droite \(degrees(model.rightYawLimit)) · basse \(degrees(model.lowPitchLimit))\n\(current)"
-        if (model.leftYawLimit == nil) != (model.rightYawLimit == nil) { text += "\nDéfinis les deux limites latérales pour activer la limite de lacet." }
+        let current = model.standPosition.map { String(format: "Gimbal: pan %.1f° · tilt %.1f°", $0.yaw * 180 / .pi, $0.pitch * 180 / .pi) }
+            ?? "Gimbal position unknown (waiting for telemetry)"
+        var text = "Left \(degrees(model.leftYawLimit)) · right \(degrees(model.rightYawLimit)) · low \(degrees(model.lowPitchLimit))\n\(current)"
+        if (model.leftYawLimit == nil) != (model.rightYawLimit == nil) { text += "\nSet both side limits to enable the pan limit." }
         return text
     }
 
@@ -174,7 +174,7 @@ struct RecordingLibrary: View {
             List {
                 if !message.isEmpty { Text(message).font(.caption) }
                 if recordings.isEmpty {
-                    ContentUnavailableView("Aucune vidéo", systemImage: "film", description: Text("Touche Filmer pour enregistrer un match."))
+                    ContentUnavailableView("No video", systemImage: "film", description: Text("Tap Film to record a match."))
                 }
                 ForEach(recordings) { recording in
                     VStack(alignment: .leading, spacing: 8) {
@@ -185,18 +185,18 @@ struct RecordingLibrary: View {
                                 Text(recording.startedAt.formatted(date: .abbreviated, time: .shortened)).font(.headline)
                                 if let label = recording.sessionLabel { Text(label).plLabel(11, tracking: 0.1) }
                                 Text(String(format: "%d min %02d s · %@", Int(recording.durationSeconds) / 60, Int(recording.durationSeconds) % 60,
-                                            recording.hasAudio ? "avec son" : "sans son")).font(.caption)
+                                            recording.hasAudio ? "with sound" : "without sound")).font(.caption)
                             }
                         }
-                        if recording.interrupted { Text("Enregistrement interrompu ; fichiers conservés.").font(.caption).foregroundStyle(.orange) }
+                        if recording.interrupted { Text("Recording interrupted; files kept.").font(.caption).foregroundStyle(.orange) }
                         // Borderless: in a List row, plain buttons all fire when the row is tapped,
                         // so opening a video used to add it to Photos again each time.
                         HStack {
-                            ShareLink(items: recording.shareURLs) { Label("Vidéo + logs", systemImage: "square.and.arrow.up") }
+                            ShareLink(items: recording.shareURLs) { Label("Video + logs", systemImage: "square.and.arrow.up") }
                                 .buttonStyle(.borderless)
                             Spacer()
                             if savedNow.contains(recording.id) || recording.isSavedToPhotos {
-                                Label("Dans Photos", systemImage: "checkmark").foregroundStyle(.secondary)
+                                Label("In Photos", systemImage: "checkmark").foregroundStyle(.secondary)
                             } else {
                                 Button("Photos", systemImage: "photo") {
                                     saving = true
@@ -204,7 +204,7 @@ struct RecordingLibrary: View {
                                         do {
                                             try await recording.saveToPhotos()
                                             savedNow.insert(recording.id)
-                                            message = "Vidéo ajoutée aux Photos."
+                                            message = "Video added to Photos."
                                         } catch { message = error.localizedDescription }
                                         saving = false
                                     }
@@ -218,8 +218,8 @@ struct RecordingLibrary: View {
             }
             .scrollContentBackground(.hidden)
             .background(PL.ground)
-            .navigationTitle("Matchs enregistrés")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Fermer") { dismiss() } } }
+            .navigationTitle("Recorded matches")
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close") { dismiss() } } }
         }
         .tint(PL.neon)
         .preferredColorScheme(.dark)
@@ -232,7 +232,7 @@ private struct RecordedMatchPlayer: View {
     init(url: URL) { _player = State(initialValue: AVPlayer(url: url)) }
     var body: some View {
         VideoPlayer(player: player).onAppear { player.play() }.onDisappear { player.pause() }
-            .navigationTitle("Vidéo du match").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Match video").navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -275,12 +275,12 @@ struct LivePreviewLayer: View {
     }
 
     private var visualDiagnostic: String {
-        if model.camera.isZooming { return "Zoom manuel · suivi moteur en pause" }
+        if model.camera.isZooming { return "Manual zoom · motor tracking paused" }
         guard model.detectorReady else { return model.ballMessage }
-        if model.detectionPerformance == "Analyses interrompues" { return model.detectionPerformance }
+        if model.detectionPerformance == "Analyses interrupted" { return model.detectionPerformance }
         guard model.useHybrid, let decision = model.hybridDecision else { return model.detectionSummary }
         let ball = decision.selectedBall.map { String(format:" · score %.0f %%",$0.confidence*100) } ?? ""
-        return String(format:"%@%@ · continuité %.0f %% · poids ballon %.0f %%",
+        return String(format:"%@%@ · continuity %.0f %% · ball weight %.0f %%",
             decision.mode,ball,decision.reliability*100,decision.ballWeight*100)
     }
 }

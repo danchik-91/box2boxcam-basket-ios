@@ -6,9 +6,9 @@ import Foundation
 enum CameraFacing: String, CaseIterable, Identifiable, Sendable {
     case back, front
     var id: String { rawValue }
-    var title: String { self == .back ? "Arrière" : "Frontale" }
+    var title: String { self == .back ? "Back" : "Front" }
     var devicePosition: AVCaptureDevice.Position { self == .back ? .back : .front }
-    var activeMessage: String { self == .back ? "Caméra arrière active" : "Caméra frontale active" }
+    var activeMessage: String { self == .back ? "Back camera active" : "Front camera active" }
 }
 
 /// Crosses the detector queue / MainActor boundary without accumulating UI work.
@@ -48,7 +48,7 @@ private final class DetectionResultMailbox: @unchecked Sendable {
 @MainActor
 final class CameraController: ObservableObject {
     @Published private(set) var isRunning = false
-    @Published private(set) var message = "Autorisation caméra en attente"
+    @Published private(set) var message = "Waiting for camera permission"
     var onUnavailable: (() -> Void)?
     var onDetection: ((BallDetectionFrame) -> Void)?
     var onGeometryChange: (() -> Void)?
@@ -135,7 +135,7 @@ final class CameraController: ObservableObject {
                     self.isZooming = false
                     self.isRunning = false
                     self.resetDetector(enabled: false)
-                    self.message = "Caméra interrompue : \(reason)"
+                    self.message = "Camera interrupted: \(reason)"
                     if self.wantsRunning { self.onUnavailable?() }
                 }
             })
@@ -154,7 +154,7 @@ final class CameraController: ObservableObject {
         let allowed = await AVCaptureDevice.requestAccess(for: .video)
         guard token == requestID else { return }
         guard allowed else {
-            message = "Accès caméra refusé. Autorise-le dans Réglages > PitchLens DockKit."
+            message = "Camera access denied. Allow it in Settings > HoopCam."
             onUnavailable?()
             return
         }
@@ -175,8 +175,8 @@ final class CameraController: ObservableObject {
         guard token == requestID else { return }
         if result.error != nil { requestedFacing = result.facing ?? facing }
         isRunning = result.running
-        message = result.error.map { "Échec caméra : \($0)" }
-            ?? (result.running ? facing.activeMessage : "La caméra n'a pas démarré")
+        message = result.error.map { "Camera failure: \($0)" }
+            ?? (result.running ? facing.activeMessage : "The camera did not start")
         resetDetector(enabled: result.running)
         if !result.running { onUnavailable?() }
     }
@@ -189,7 +189,7 @@ final class CameraController: ObservableObject {
         wantsRunning = false
         isRunning = false
         resetDetector(enabled: false)
-        message = "Caméra suspendue"
+        message = "Camera suspended"
         let captureSession = session
         let movieOutput = movieOutput
         queue.async {
@@ -217,7 +217,7 @@ final class CameraController: ObservableObject {
         isRunning = false
         resetDetector(enabled: false)
         onGeometryChange?()
-        message = "Changement de caméra…"
+        message = "Switching camera…"
         defer {
             if switchID == token {
                 switchID = nil
@@ -228,7 +228,7 @@ final class CameraController: ObservableObject {
         guard token == requestID, switchID == token else { return }
         guard allowed else {
             requestedFacing = facing
-            message = "Accès caméra refusé. Autorise-le dans Réglages > PitchLens DockKit."
+            message = "Camera access denied. Allow it in Settings > HoopCam."
             if wantsRunning { onUnavailable?() }
             return
         }
@@ -256,10 +256,10 @@ final class CameraController: ObservableObject {
         isSwitchingCamera = false
         isRunning = shouldResume && result.running
         if let error = result.error {
-            message = "Changement impossible : \(error)"
+            message = "Could not switch: \(error)"
                 + (isRunning ? " · \(facing.activeMessage)" : "")
         } else {
-            message = isRunning ? facing.activeMessage : "Caméra \(facing.title.lowercased()) sélectionnée"
+            message = isRunning ? facing.activeMessage : "\(facing.title) camera selected"
         }
         resetDetector(enabled: isRunning)
         if shouldResume, !isRunning { onUnavailable?() }
@@ -302,7 +302,7 @@ final class CameraController: ObservableObject {
                 device.activeMaxExposureDuration = enabled ? CMTimeClampToRange(Self.shortExposureLimit,
                     range: CMTimeRange(start: format.minExposureDuration, end: format.maxExposureDuration)) : .invalid
                 device.unlockForConfiguration()
-            } catch { Task { @MainActor in self.message = "Exposition courte indisponible : \(error.localizedDescription)" } }
+            } catch { Task { @MainActor in self.message = "Short exposure unavailable: \(error.localizedDescription)" } }
         }
     }
 
@@ -323,7 +323,7 @@ final class CameraController: ObservableObject {
                 device.videoZoomFactor = actual
                 device.unlockForConfiguration()
                 Task { @MainActor in self.zoomFactor = actual }
-            } catch { Task { @MainActor in self.message = "Zoom indisponible : \(error.localizedDescription)" } }
+            } catch { Task { @MainActor in self.message = "Zoom unavailable: \(error.localizedDescription)" } }
         }
     }
     /// Automatic zoom: a device ramp (never a jump) that keeps analysis and motor following running.
@@ -341,7 +341,7 @@ final class CameraController: ObservableObject {
                 device.ramp(toVideoZoomFactor: actual, withRate: 1)  // rate: doublings per second
                 device.unlockForConfiguration()
                 Task { @MainActor in if !self.isZooming { self.zoomFactor = actual } }
-            } catch { Task { @MainActor in self.message = "Zoom automatique indisponible : \(error.localizedDescription)" } }
+            } catch { Task { @MainActor in self.message = "Automatic zoom unavailable: \(error.localizedDescription)" } }
         }
     }
     func endZoom(completion: @escaping @MainActor (CGFloat) -> Void) {
@@ -385,7 +385,7 @@ final class CameraController: ObservableObject {
     private func resetDetector(enabled: Bool) {
         let shouldEnable = enabled && wantsRunning && isRunning && !isSwitchingCamera
         #if DEBUG
-        print("[PitchLens] Analyse \(shouldEnable ? "active" : "arrêtée") · rotation \(rotationAngle)° · zoom en cours \(isZooming)")
+        print("[PitchLens] Analysis \(shouldEnable ? "active" : "stopped") · rotation \(rotationAngle)° · zooming \(isZooming)")
         #endif
         detectionGeneration = UUID()
         minimumDetectionTimestamp = shouldEnable ? ProcessInfo.processInfo.systemUptime : .infinity
@@ -398,7 +398,7 @@ final class CameraController: ObservableObject {
     func captureDiagnosticFrame() async throws -> BallDiagnosticSnapshot {
         guard isRunning, !isSwitchingCamera else {
             throw NSError(domain: "PitchLens.Snapshot", code: 3,
-                          userInfo: [NSLocalizedDescriptionKey: "La caméra doit être active"])
+                          userInfo: [NSLocalizedDescriptionKey: "The camera must be running"])
         }
         let token = detectionGeneration
         let snapshot: BallDiagnosticSnapshot = try await withCheckedThrowingContinuation { continuation in
@@ -406,7 +406,7 @@ final class CameraController: ObservableObject {
         }
         guard isRunning, !isSwitchingCamera, token == detectionGeneration else {
             throw NSError(domain: "PitchLens.Snapshot", code: 4,
-                          userInfo: [NSLocalizedDescriptionKey: "Caméra modifiée pendant la capture ; réessaie"])
+                          userInfo: [NSLocalizedDescriptionKey: "Camera changed during capture; retry"])
         }
         return snapshot
     }
@@ -415,7 +415,7 @@ final class CameraController: ObservableObject {
         let audioAllowed = await AVCaptureDevice.requestAccess(for: .audio)
         guard isRunning, wantsRunning, !isSwitchingCamera else {
             throw NSError(domain: "PitchLens.Recording", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "La caméra doit être active pour filmer."])
+                          userInfo: [NSLocalizedDescriptionKey: "The camera must be running to film."])
         }
         movieDelegate = delegate
         let captureSession = session, output = movieOutput, angle = rotationAngle
@@ -425,7 +425,7 @@ final class CameraController: ObservableObject {
                     guard !output.isRecording, captureSession.outputs.contains(where: { $0 === output }),
                           let connection = output.connection(with: .video), connection.isActive else {
                         throw NSError(domain: "PitchLens.Recording", code: 2,
-                                      userInfo: [NSLocalizedDescriptionKey: "Enregistrement vidéo indisponible ; réessaie."])
+                                      userInfo: [NSLocalizedDescriptionKey: "Video recording unavailable; retry."])
                     }
                     captureSession.beginConfiguration()
                     if audioAllowed, !captureSession.inputs.contains(where: {
@@ -508,7 +508,7 @@ final class CameraController: ObservableObject {
         guard let device = ultraWideDevice ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video,
                                                    position: facing.devicePosition) ?? devices.first else {
             throw NSError(domain: "PitchLens.Camera", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "Caméra \(facing.title.lowercased()) indisponible"])
+                          userInfo: [NSLocalizedDescriptionKey: "\(facing.title) camera unavailable"])
         }
         let previousInputs = session.inputs.compactMap { $0 as? AVCaptureDeviceInput }
             .filter { $0.device.hasMediaType(.video) }
@@ -526,14 +526,14 @@ final class CameraController: ObservableObject {
                 if session.canSetSessionPreset(.high) { session.sessionPreset = .high }
                 guard session.canAddInput(newInput) else {
                     throw NSError(domain: "PitchLens.Camera", code: 2,
-                                  userInfo: [NSLocalizedDescriptionKey: "Entrée caméra indisponible"])
+                                  userInfo: [NSLocalizedDescriptionKey: "Camera input unavailable"])
                 }
                 session.addInput(newInput)
             }
             let presets: [AVCaptureSession.Preset] = [.hd1920x1080, .hd1280x720, .high]
             guard let preset = presets.first(where: { session.canSetSessionPreset($0) }) else {
                 throw NSError(domain: "PitchLens.Camera", code: 4,
-                              userInfo: [NSLocalizedDescriptionKey: "Résolution caméra indisponible"])
+                              userInfo: [NSLocalizedDescriptionKey: "Camera resolution unavailable"])
             }
             session.sessionPreset = preset
             if !session.outputs.contains(where: { $0 is AVCaptureVideoDataOutput }) {
@@ -542,7 +542,7 @@ final class CameraController: ObservableObject {
                 output.setSampleBufferDelegate(detector, queue: detector.queue)
                 guard session.canAddOutput(output) else {
                     throw NSError(domain: "PitchLens.Camera", code: 3,
-                                  userInfo: [NSLocalizedDescriptionKey: "Analyse caméra indisponible"])
+                                  userInfo: [NSLocalizedDescriptionKey: "Camera analysis unavailable"])
                 }
                 session.addOutput(output)
                 addedOutput = output
@@ -558,7 +558,7 @@ final class CameraController: ObservableObject {
                 for input in previousInputs {
                     guard session.canAddInput(input) else {
                         throw NSError(domain: "PitchLens.Camera", code: 5,
-                                      userInfo: [NSLocalizedDescriptionKey: "Ancienne caméra impossible à restaurer"])
+                                      userInfo: [NSLocalizedDescriptionKey: "Could not restore the previous camera"])
                     }
                     session.addInput(input)
                 }

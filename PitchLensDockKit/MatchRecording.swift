@@ -44,12 +44,12 @@ struct MatchRecording: Identifiable, Codable, Sendable {
         let asset = AVURLAsset(url: videoURL)
         guard (try? await asset.load(.isPlayable)) == true else {
             throw NSError(domain: "PitchLens.Recording", code: 11,
-                          userInfo: [NSLocalizedDescriptionKey: "Cette vidéo est absente ou incomplète. Les fichiers restent partageables."])
+                          userInfo: [NSLocalizedDescriptionKey: "This video is missing or incomplete. The files can still be shared."])
         }
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {
             throw NSError(domain: "PitchLens.Recording", code: 10,
-                          userInfo: [NSLocalizedDescriptionKey: "Autorise l’ajout aux Photos dans les réglages de l’iPhone."])
+                          userInfo: [NSLocalizedDescriptionKey: "Allow adding to Photos in the iPhone settings."])
         }
         try await PHPhotoLibrary.shared().performChanges {
             PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: videoURL)
@@ -131,11 +131,11 @@ struct SessionSetup: Equatable, Sendable {
         switch mode {
         case .match:
             let format = matchFormat ?? 7
-            var text = "\(format)V\(format) · " + (coverage == .half ? "UNE MOITIÉ" : "TOUT LE TERRAIN")
+            var text = "\(format)V\(format) · " + (coverage == .half ? "HALF PITCH" : "FULL PITCH")
             if cityStade == true { text += " · CITY STADE" }
             return text
-        case .solo: return "SOLO · BALLON"
-        case .libre: return "LIBRE"
+        case .solo: return "SOLO · BALL"
+        case .libre: return "FREE"
         case .basketball: return "BASKETBALL · FULL COURT"
         }
     }

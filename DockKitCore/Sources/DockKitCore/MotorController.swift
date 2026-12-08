@@ -77,7 +77,7 @@ public final class MotorController {
         queue.removeAll()
         manualEnabled = false
         status = .systemTracking
-        onLog?("Contrôle laissé à l’accessoire (suivi DockKit activé par l’Osmo).")
+        onLog?("Control handed to the accessory (DockKit tracking enabled by the gimbal).")
     }
 
     public func prepareManualControl() {
@@ -109,7 +109,7 @@ public final class MotorController {
 
     public func stop() {
         guard !isClosed else { return }
-        onLog?("Arrêt demandé ; attente de la réponse DockKit.")
+        onLog?("Stop requested; waiting for DockKit's reply.")
         replacePending(with: .stop, status: .stopping)
     }
 
@@ -134,7 +134,7 @@ public final class MotorController {
         commandLease = Task { [weak self] in
             do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
             guard let self, self.generation == token, self.status == .following else { return }
-            self.onLog?("Flux de suivi interrompu ; vitesse nulle demandée.")
+            self.onLog?("Tracking stream interrupted; zero speed requested.")
             self.enqueueLatestVelocity(.zero, deadline: .now)
         }
         return true
@@ -233,12 +233,12 @@ public final class MotorController {
                     guard token == generation else { continue }
                     try await transport.setSystemTrackingEnabled(true)
                     manualEnabled = false
-                    onLog?("Suivi système activé : réponse DockKit reçue.")
+                    onLog?("System tracking enabled: DockKit replied.")
                     if token == generation { status = .systemTracking }
                 }
             } catch {
                 let nsError = error as NSError
-                onLog?("ÉCHEC \(nsError.domain) [\(nsError.code)] : \(error)")
+                onLog?("FAILED \(nsError.domain) [\(nsError.code)]: \(error)")
                 // A failed motion call can still have reached the hardware.
                 let wasMotion: Bool
                 switch operation {
@@ -247,7 +247,7 @@ public final class MotorController {
                 }
                 if wasMotion {
                     do { try await send(.zero) }
-                    catch { onLog?("ÉCHEC de l'arrêt après erreur : \(error)") }
+                    catch { onLog?("FAILED to stop after error: \(error)") }
                 }
                 if token == generation {
                     commandLease?.cancel()
@@ -264,12 +264,12 @@ public final class MotorController {
         guard force || !manualEnabled || transport.isSystemTrackingEnabled else { return }
         try await transport.setSystemTrackingEnabled(false)
         manualEnabled = true
-        onLog?("Suivi système désactivé : réponse DockKit reçue.")
+        onLog?("System tracking disabled: DockKit replied.")
     }
 
     private func send(_ velocity: MotorVelocity, log: Bool = true) async throws {
         if log { onLog?(String(format: "Commande pitch %.3f / yaw %.3f rad/s", velocity.pitch, velocity.yaw)) }
         try await transport.sendVelocity(velocity)
-        if log { onLog?("Réponse DockKit reçue pour la commande de vitesse.") }
+        if log { onLog?("DockKit replied to the speed command.") }
     }
 }

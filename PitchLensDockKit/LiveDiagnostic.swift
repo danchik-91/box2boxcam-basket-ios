@@ -73,7 +73,7 @@ struct LiveDiagnosticReport: Codable, Sendable {
     let frames: [LiveFrameRecord]
     let snapshots: [LiveSnapshotIndex]
     var notes = [
-        "Captured locally after pressing Diagnostic du direct. No motor target is created by recording.",
+        "Captured locally after pressing Live diagnostic. No motor target is created by recording.",
         "Camera exposure/ISO/zoom are device readings near callback, not exposure metadata attached to the exact frame.",
         "PNG encoding runs outside the inference queue; recording still has some CPU/GPU/storage overhead.",
         "The report logs received results; sequence gaps within one generation indicate analyses coalesced before delivery.",
@@ -98,7 +98,7 @@ enum LiveDiagnosticFiles {
         if let copyError { throw copyError }
         guard FileManager.default.fileExists(atPath: destination.path) else {
             throw NSError(domain: "PitchLens.LiveDiagnostic", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "Diagnostic non exportable"])
+                          userInfo: [NSLocalizedDescriptionKey: "Diagnostic cannot be exported"])
         }
         return destination
     }

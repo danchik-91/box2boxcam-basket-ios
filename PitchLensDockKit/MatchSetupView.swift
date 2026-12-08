@@ -17,10 +17,10 @@ struct MatchSetupView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     Button(action: onBack) {
-                        Text("← RETOUR").plLabel(11, tracking: 0.1).frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                        Text("← BACK").plLabel(11, tracking: 0.1).frame(minWidth: 44, minHeight: 44, alignment: .leading)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Retour à l’accueil")
+                    .accessibilityLabel("Back to home")
                     Spacer()
                     Text("PL—02").plLabel(11, tracking: 0.1)
                 }
@@ -28,10 +28,10 @@ struct MatchSetupView: View {
                     .lineLimit(1).minimumScaleFactor(0.5).padding(.leading, -4)
                     .accessibilityAddTraits(.isHeader)
 
-                Text("01 — COMBIEN PAR ÉQUIPE").plLabel().padding(.top, 18)
+                Text("01 — PLAYERS PER TEAM").plLabel().padding(.top, 18)
                 formatPicker.padding(.top, 6)
 
-                Text("02 — CE QUE LA CAMÉRA COUVRE").plLabel().padding(.top, 20)
+                Text("02 — WHAT THE CAMERA COVERS").plLabel().padding(.top, 20)
                 CoverageDiagram(coverage: coverage).frame(height: 190).padding(.top, 8)
                 coverageButtons
 
@@ -70,7 +70,7 @@ struct MatchSetupView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(value) contre \(value)")
+                .accessibilityLabel("\(value) a side")
                 .accessibilityAddTraits(format == value ? .isSelected : [])
             }
         }
@@ -79,10 +79,10 @@ struct MatchSetupView: View {
 
     private var coverageButtons: some View {
         HStack(spacing: 0) {
-            coverageButton(.full, "Tout le terrain", PL.violet,
-                hint: "Caméra au bord, au milieu du terrain")
-            coverageButton(.half, "Une moitié", PL.orange,
-                hint: "Caméra derrière un but")
+            coverageButton(.full, "Full pitch", PL.violet,
+                hint: "Camera at the side, at halfway")
+            coverageButton(.half, "Half pitch", PL.orange,
+                hint: "Camera behind a goal")
         }
         .overlay(Rectangle().strokeBorder(PL.paper, lineWidth: 2).padding(.top, -2))
     }
@@ -109,7 +109,7 @@ struct MatchSetupView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("03 — CITY STADE").plLabel()
-                    Text("Petit terrain fermé").font(PL.font(13, .light))
+                    Text("Small enclosed pitch").font(PL.font(13, .light))
                 }
                 Spacer()
                 Button { cityStade.toggle() } label: {
@@ -124,7 +124,7 @@ struct MatchSetupView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("City stade")
-                .accessibilityValue(cityStade ? "activé" : "désactivé")
+                .accessibilityValue(cityStade ? "on" : "off")
                 .accessibilityAddTraits(.isToggle)
             }
             .frame(minHeight: 48)
@@ -137,7 +137,7 @@ struct MatchSetupView: View {
             onKickoff(.match(format: format, coverage: coverage, cityStade: cityStade))
         } label: {
             HStack {
-                Text("Coup d’envoi").plDisplay(30)
+                Text("Kick off").plDisplay(30)
                 Spacer()
                 Circle().fill(PL.ground).overlay(Circle().strokeBorder(PL.neon, lineWidth: 6))
                     .frame(width: 60, height: 60)
@@ -148,7 +148,7 @@ struct MatchSetupView: View {
             .background(PL.orange, in: Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Démarre le film et le suivi")
+        .accessibilityHint("Starts filming and tracking")
     }
 }
 
@@ -192,7 +192,7 @@ struct CoverageDiagram: View {
         }
         .accessibilityElement()
         .accessibilityLabel(coverage == .full
-            ? "Schéma : caméra au bord du terrain, au milieu, qui couvre tout le terrain"
-            : "Schéma : caméra derrière le but, qui couvre une moitié du terrain")
+            ? "Diagram: camera at the side of the pitch, at halfway, covering the whole pitch"
+            : "Diagram: camera behind the goal, covering half of the pitch")
     }
 }

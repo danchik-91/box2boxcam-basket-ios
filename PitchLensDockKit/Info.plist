@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>PitchLens DockKit</string>
+	<string>HoopCam</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -21,11 +21,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Afficher la caméra et tester le pilotage DockKit de ton Osmo pour PitchLens.</string>
+	<string>Shows the camera and steers your DockKit gimbal to film the game.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Enregistrer le son du match avec la vidéo.</string>
+	<string>Records the game sound with the video.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Ajouter les vidéos des matchs à ta photothèque.</string>
+	<string>Adds game videos to your photo library.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>InterTight-Light.ttf</string>

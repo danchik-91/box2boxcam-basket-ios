@@ -12,7 +12,7 @@ import Foundation
 public struct AutoZoomPolicy: Sendable {
     public let maximum: Double
     public private(set) var zoom = 1.0
-    public private(set) var reason = "recherche large"
+    public private(set) var reason = "wide search"
     private var previousTime: Double?
     private var stableSince: Double?
     private var lastBall = -Double.infinity
@@ -35,16 +35,16 @@ public struct AutoZoomPolicy: Sendable {
         previousTime = timestamp
         // A gap restarts timing only; the next frames decide from fresh evidence.
         guard dt <= 1 else { stableSince = nil; return zoom }
-        var target = 1.0, why = "recherche large"
+        var target = 1.0, why = "wide search"
         if let ball, ball.finite {
             lastBall = timestamp
             let extent = max(2 * abs(ball.x - 0.5), 2 * abs(ball.y - 0.5)) + 0.45
             target = zoom / extent
-            why = "ballon continu : resserrer"
+            why = "ball steady: tighten"
         } else if timestamp - lastBall <= 0.35 {
-            target = zoom; why = "brève perte : tenir le zoom"
+            target = zoom; why = "brief loss: hold zoom"
         } else if timestamp - lastBall < 1.8 {
-            why = "ballon perdu : élargir"
+            why = "ball lost: widen"
         } else if let focus, focus.finite {
             let visible = feet.filter { $0.finite && abs($0.x - 0.5) <= 0.5 + 1e-8 && abs($0.y - 0.5) <= 0.5 + 1e-8 }
             if visible.count >= 3 {
@@ -53,13 +53,13 @@ public struct AutoZoomPolicy: Sendable {
                 let ex = 2 * group.map { abs($0.x - focus.x) }.max()! + 0.20
                 let ey = 2 * group.map { abs($0.y - focus.y) }.max()! + 0.35
                 target = zoom / max(0.001, ex, ey)
-                why = "groupe visible : cadrage prudent"
+                why = "visible group: careful framing"
             }
         }
         target = min(maximum, max(1, target))
         if target > zoom * 1.08 {
             if stableSince == nil { stableSince = timestamp }
-            if timestamp - stableSince! < 0.8 { target = zoom; why = "attendre un cadrage stable" }
+            if timestamp - stableSince! < 0.8 { target = zoom; why = "waiting for a stable framing" }
         } else { stableSince = nil }
         let rate = target > zoom ? 0.12 : 0.4
         let logStep = max(-rate * dt, min(rate * dt, log(target / zoom)))

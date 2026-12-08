@@ -11,11 +11,11 @@ private struct Court {
     let left = 50 * degree, right = -50 * degree, fov = 60 * degree
 
     /// Runs the policy at 30 Hz and moves the camera with its output.
-    mutating func run(seconds: Double, ball: (Double) -> Double?) -> BasketballHalfPolicy.Output {
+    mutating func run(seconds: Double, ball: (_ time: Double, _ camera: Double) -> Double?) -> BasketballHalfPolicy.Output {
         var output: BasketballHalfPolicy.Output!
         for _ in 0..<Int(seconds * 30) {
             time += 1.0 / 30
-            let b = ball(time)
+            let b = ball(time, camera)
             output = policy.update(camera: camera, fieldOfView: fov, leftHoop: left, rightHoop: right,
                                    ball: b.map { ($0, time) }, now: time)
             camera += output.rate / 30
@@ -30,26 +30,26 @@ func checkBasketballFixedHalf() async throws {
     let leftPreset = court.policy.preset(.left, leftHoop: court.left, rightHoop: court.right, fieldOfView: court.fov)
     try expectTrue(leftPreset > 24 * degree && leftPreset < 50 * degree)
     // Ball moving around the left half (set offense): the camera settles on the preset and stays.
-    var out = court.run(seconds: 4) { t in 35 * degree + 8 * degree * sin(t * 3) }
+    var out = court.run(seconds: 4) { t, _ in 35 * degree + 8 * degree * sin(t * 3) }
     try expectEqual(out.half, .left)
     try expectTrue(abs(court.camera - leftPreset) < 2 * degree)
     let settled = court.camera
-    out = court.run(seconds: 3) { t in 30 * degree + 10 * degree * sin(t * 4) }
+    out = court.run(seconds: 3) { t, _ in 30 * degree + 10 * degree * sin(t * 4) }
     try expectTrue(abs(court.camera - settled) < 0.5 * degree)
     try expectTrue(abs(out.rate) < 1e-9)
 }
 
 func checkBasketballFollowAndCross() async throws {
     var court = Court()
-    _ = court.run(seconds: 4) { _ in 35 * degree }
+    _ = court.run(seconds: 4) { _, _ in 35 * degree }
     let preset = court.camera
     // Ball dribbled slowly toward midcourt: the camera starts panning before the ball leaves the image.
     var ballAt = 35 * degree
-    _ = court.run(seconds: 5) { _ in ballAt -= 0.25 * degree; return ballAt }
+    _ = court.run(seconds: 5) { _, _ in ballAt -= 0.25 * degree; return ballAt }
     try expectTrue(court.camera < preset - 3 * degree)
     try expectTrue(ballAt - court.camera > -court.fov / 2)  // ball still in the image
     // It crosses the centre line: the half changes and the camera settles on the right preset.
-    let out = court.run(seconds: 5) { _ in -30 * degree }
+    let out = court.run(seconds: 5) { _, _ in -30 * degree }
     try expectEqual(out.half, .right)
     let rightPreset = court.policy.preset(.right, leftHoop: court.left, rightHoop: court.right, fieldOfView: court.fov)
     try expectTrue(abs(court.camera - rightPreset) < 2 * degree)
@@ -57,14 +57,14 @@ func checkBasketballFollowAndCross() async throws {
 
 func checkBasketballFastPass() async throws {
     var court = Court()
-    _ = court.run(seconds: 4) { _ in 35 * degree }
+    _ = court.run(seconds: 4) { _, _ in 35 * degree }
     // Long pass: the ball flies toward the right half and leaves the image within a few frames.
     var ballAt = 30 * degree
-    var out = court.run(seconds: 0.3) { _ in ballAt -= 2.5 * degree; return ballAt > court.camera - court.fov / 2 ? ballAt : nil }
-    out = court.run(seconds: 0.2) { _ in nil }
+    var out = court.run(seconds: 0.3) { _, camera in ballAt -= 2.5 * degree; return ballAt > camera - 30 * degree ? ballAt : nil }
+    out = court.run(seconds: 0.2) { _, _ in nil }
     try expectEqual(out.half, .right)
     try expectTrue(out.switching || court.camera < 0)
-    out = court.run(seconds: 3) { _ in nil }
+    out = court.run(seconds: 3) { _, _ in nil }
     let rightPreset = court.policy.preset(.right, leftHoop: court.left, rightHoop: court.right, fieldOfView: court.fov)
     try expectTrue(abs(court.camera - rightPreset) < 2 * degree)
     try expectTrue(abs(out.rate) <= court.policy.switchSpeed + 1e-9)

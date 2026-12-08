@@ -261,7 +261,7 @@ final class PreviewView: UIView {
         let now = ProcessInfo.processInfo.systemUptime
         guard now-lastDiagnosticUpdate >= 2 else { return }
         lastDiagnosticUpdate = now
-        print("[PitchLens aperçu] \(scoredProposals.count) proposition(s) · boîte \(ballBox != nil) · score \(ballConfidence ?? 0) · \(hybrid?.people.count ?? 0) joueur(s) · boîtes activées \(showDetections)")
+        print("[PitchLens preview] \(scoredProposals.count) proposal(s) · box \(ballBox != nil) · score \(ballConfidence ?? 0) · \(hybrid?.people.count ?? 0) player(s) · boxes on \(showDetections)")
         #endif
     }
 
@@ -761,8 +761,8 @@ final class PreviewView: UIView {
             return
         }
         let available = visibleImage.insetBy(dx: 2, dy: 2)
-        confidenceLabel.text = String(format: "%.1f %% · brut", confidence * 100)
-        confidenceLabel.accessibilityLabel = "Confiance du ballon : \(confidenceLabel.text ?? "")"
+        confidenceLabel.text = String(format: "%.1f %% · raw", confidence * 100)
+        confidenceLabel.accessibilityLabel = "Ball confidence: \(confidenceLabel.text ?? "")"
         let textSize = confidenceLabel.sizeThatFits(available.size)
         let width = min(textSize.width + 12, available.width)
         let height = min(textSize.height + 6, available.height)
