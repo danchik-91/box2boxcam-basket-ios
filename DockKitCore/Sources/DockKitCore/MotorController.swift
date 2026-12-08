@@ -29,6 +29,9 @@ public protocol MotorTransport: AnyObject {
 /// that the physical accessory moved or stopped.
 @MainActor
 public final class MotorController {
+    /// Hard cap on any command (rad/s). Basketball needs fast pans; football keeps its own 0.30 slider.
+    public static let maximumRate = 1.5
+
     public enum Status: String, Sendable {
         case unprepared, preparing, ready, moving, following, stopping, systemTracking, failed, closed
     }
@@ -87,7 +90,7 @@ public final class MotorController {
     public func pulse(_ velocity: MotorVelocity, duration: Duration) -> Bool {
         guard !isClosed, status == .ready,
               velocity.pitch.isFinite, velocity.yaw.isFinite,
-              abs(velocity.pitch) <= 0.3, abs(velocity.yaw) <= 0.3,
+              abs(velocity.pitch) <= Self.maximumRate, abs(velocity.yaw) <= Self.maximumRate,
               duration >= .milliseconds(100), duration <= .seconds(1),
               velocity != .zero else { return false }
         status = .moving
@@ -122,7 +125,7 @@ public final class MotorController {
     public func updateFollowingVelocity(_ velocity: MotorVelocity) -> Bool {
         guard !isClosed, status == .following,
               velocity.pitch.isFinite, velocity.yaw.isFinite,
-              abs(velocity.pitch) <= 0.3, abs(velocity.yaw) <= 0.3 else { return false }
+              abs(velocity.pitch) <= Self.maximumRate, abs(velocity.yaw) <= Self.maximumRate else { return false }
         commandLease?.cancel()
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(350))
         followingDeadline = deadline

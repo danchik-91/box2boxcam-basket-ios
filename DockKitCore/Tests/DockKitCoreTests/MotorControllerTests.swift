@@ -182,7 +182,7 @@ final class MotorControllerTests {
         try expectFalse(controller.pulse(MotorVelocity(yaw: 0.1), duration: .milliseconds(100)))
         controller.prepareManualControl()
         await controller.waitUntilIdle()
-        for badVelocity in [MotorVelocity(yaw: .nan), MotorVelocity(pitch: .infinity), MotorVelocity(yaw: 0.31), .zero] {
+        for badVelocity in [MotorVelocity(yaw: .nan), MotorVelocity(pitch: .infinity), MotorVelocity(yaw: MotorController.maximumRate + 0.01), .zero] {
             try expectFalse(controller.pulse(badVelocity, duration: .milliseconds(100)))
         }
         try expectFalse(controller.pulse(MotorVelocity(yaw: 0.1), duration: .seconds(2)))

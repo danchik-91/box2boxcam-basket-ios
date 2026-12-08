@@ -28,7 +28,11 @@ struct RecordingScreen: View {
         .statusBarHidden()
         .background(Color.black.ignoresSafeArea())
         .sheet(isPresented: $showSettings) { AdvancedSettingsView(model: model) }
-        .onAppear { if kickoff { startKickoff() } }
+        .onAppear {
+            // Basketball needs the court before the camera can hold a half: mark the hoops first.
+            if basketball && !status.calibrated { model.beginCalibrationWhenReady() }
+            else if kickoff { startKickoff() }
+        }
         .onDisappear { kickoffTask?.cancel() }
     }
 
@@ -38,6 +42,7 @@ struct RecordingScreen: View {
     /// touchline) or, for « une moitié », from its own goal then the far one (camera behind a goal).
     private var pitchBuildable: Bool { status.session != nil }
     private var behindGoal: Bool { status.session?.coverage == .half }
+    private var basketball: Bool { status.session?.isBasketball == true }
 
     // MARK: Layout
 
@@ -201,7 +206,7 @@ struct RecordingScreen: View {
 
     private var calibrationCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(status.calibrationStep.instruction(behindGoal: behindGoal)).plDisplay(20, .extraBold, tracking: -0.01)
+            Text(status.calibrationStep.instruction(behindGoal: behindGoal, basketball: basketball)).plDisplay(20, .extraBold, tracking: -0.01)
             if !status.calibrationMessage.isEmpty {
                 Text(status.calibrationMessage).font(PL.font(13, .light)).fixedSize(horizontal: false, vertical: true)
             }

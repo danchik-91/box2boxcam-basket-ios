@@ -1,0 +1,159 @@
+import Foundation
+
+/// Basketball camera on a sideline, near halfway. The camera holds a fixed framing of the half where
+/// the play is (set offense: the whole half is in view, so nothing moves). It pans only when the ball
+/// comes close to the edge of the image on the midcourt side, follows it across the centre line, and
+/// settles on the other half's fixed framing. A fast pass or a ball that leaves the image quickly
+/// toward the other half switches straight to that half's framing.
+///
+/// All angles are horizontal azimuths relative to the middle of the court (see
+/// `PitchCalibration.relativeAzimuth`): positive toward the left hoop, negative toward the right one.
+/// The output is an azimuth rate in rad/s, positive counter-clockwise (toward the left hoop).
+public struct BasketballHalfPolicy {
+    public enum Half: String, Codable, Sendable {
+        case left, right
+        public var sign: Double { self == .left ? 1 : -1 }
+        public var other: Half { self == .left ? .right : .left }
+    }
+
+    public struct Output: Codable, Sendable, Equatable {
+        public var rate: Double
+        public var target: Double
+        public var half: Half
+        public var switching: Bool
+        public var reason: String
+    }
+
+    /// Pan speed while following the ball toward midcourt, and when jumping to the other half.
+    public var followSpeed = 0.8
+    public var switchSpeed = 1.3
+    /// rad/s per rad of error, and the largest change of rate per second.
+    public var gain = 3.0
+    public var acceleration = 4.0
+    /// No motion below this error (rad).
+    public var deadZone = 1.5 * Double.pi / 180
+    /// The ball is kept at least this fraction of the horizontal field of view from the centre of the
+    /// image on the midcourt side (0.5 would be the edge of the image).
+    public var edgeFraction = 0.32
+    /// Part of the field of view kept beyond the hoop when the half does not fit the image.
+    public var hoopMargin = 0.08
+    /// The ball must be this fraction of a half past the centre line before the half changes.
+    public var crossFraction = 0.06
+    /// Ball speed (in halves per second) toward the other half that counts as a fast pass.
+    public var fastPassHalvesPerSecond = 1.1
+    /// A ball older than this is not used; a lost ball keeps the framing that long before the preset.
+    public var maximumBallAge = 0.3
+    public var lostBallHold = 1.5
+
+    public private(set) var half: Half?
+    public private(set) var switching = false
+    private var lastBall: (azimuth: Double, time: Double)?
+    private var ballVelocity = 0.0
+    private var heldTarget: (value: Double, time: Double)?
+    private var previousRate = 0.0
+    private var previousTime: Double?
+
+    public init() {}
+
+    public mutating func reset() {
+        half = nil; switching = false; lastBall = nil; ballVelocity = 0
+        heldTarget = nil; previousRate = 0; previousTime = nil
+    }
+
+    /// Fixed framing of a half: halfway between the centre line and the hoop when the half fits in
+    /// the image, otherwise the hoop kept inside the image with a margin.
+    public func preset(_ half: Half, leftHoop: Double, rightHoop: Double, fieldOfView: Double) -> Double {
+        let span = abs(half == .left ? leftHoop : rightHoop)
+        let reach = max(0, fieldOfView / 2 - hoopMargin * fieldOfView)
+        return half.sign * min(span, max(span / 2, span - reach))
+    }
+
+    /// - Parameters:
+    ///   - camera: relative azimuth of the optical axis now.
+    ///   - fieldOfView: horizontal field of view of the image (rad).
+    ///   - leftHoop, rightHoop: relative azimuths of the hoops (left positive, right negative).
+    ///   - ball: relative azimuth of the ball and the time it was seen, when the ball is known.
+    public mutating func update(camera: Double, fieldOfView: Double, leftHoop: Double, rightHoop: Double,
+                                ball: (azimuth: Double, time: Double)?, now: Double) -> Output {
+        guard camera.isFinite, fieldOfView.isFinite, fieldOfView > 0, leftHoop.isFinite, rightHoop.isFinite,
+              leftHoop > 0, rightHoop < 0, now.isFinite else {
+            previousRate = 0; previousTime = now
+            return Output(rate: 0, target: camera.isFinite ? camera : 0, half: half ?? .left, switching: false,
+                          reason: "Court unknown")
+        }
+        func span(_ h: Half) -> Double { abs(h == .left ? leftHoop : rightHoop) }
+        var reason = ""
+        var current = half ?? (camera >= 0 ? .left : .right)
+
+        // Fresh ball: speed along the court and the half it is in.
+        var freshBall: Double?
+        if let ball, ball.azimuth.isFinite, ball.time.isFinite, now >= ball.time, now - ball.time <= maximumBallAge {
+            if let last = lastBall, ball.time > last.time {
+                let dt = ball.time - last.time
+                if dt < 0.5 {
+                    let measured = (ball.azimuth - last.azimuth) / dt
+                    ballVelocity = 0.6 * ballVelocity + 0.4 * measured
+                } else { ballVelocity = 0 }
+            }
+            if lastBall == nil || ball.time > lastBall!.time { lastBall = (ball.azimuth, ball.time) }
+            freshBall = ball.azimuth
+        }
+
+        if let b = freshBall {
+            let s = current.sign
+            let past = -s * b  // how far the ball is on the other side of the centre line
+            let fastTowardOther = -s * ballVelocity > fastPassHalvesPerSecond * span(current.other)
+            if half == nil {
+                current = b >= 0 ? .left : .right
+                reason = "Ball found"
+            } else if past > crossFraction * span(current.other) {
+                current = current.other; switching = true; reason = "Ball crossed midcourt"
+            } else if fastTowardOther, s * b < 0.6 * span(current) {
+                current = current.other; switching = true; reason = "Fast pass to the other half"
+            }
+        } else if let last = lastBall, half != nil, now - last.time <= 1.0 {
+            // Ball lost while moving fast toward the other half: it left the image on that side.
+            let s = current.sign
+            let leftTowardMiddle = s * (last.azimuth - camera) < -edgeFraction * fieldOfView * 0.8
+            if leftTowardMiddle, -s * ballVelocity > 0.5 * fastPassHalvesPerSecond * span(current.other) {
+                current = current.other; switching = true; reason = "Ball left the image toward the other half"
+                ballVelocity = 0
+            }
+        }
+        if let previous = half, previous != current { heldTarget = nil }
+        half = current
+
+        let s = current.sign
+        let preset = self.preset(current, leftHoop: leftHoop, rightHoop: rightHoop, fieldOfView: fieldOfView)
+        var target = preset
+        if let b = freshBall {
+            // Keep the ball inside the image on the midcourt side; never further than the preset.
+            let candidate = b + s * edgeFraction * fieldOfView
+            if s * candidate < s * preset {
+                target = candidate
+                if reason.isEmpty { reason = "Following the ball toward midcourt" }
+            } else if reason.isEmpty { reason = "Half court: fixed view" }
+            heldTarget = (target, now)
+        } else if let held = heldTarget, now - held.time <= lostBallHold, !switching {
+            target = s * held.value < s * preset ? held.value : preset
+            if reason.isEmpty { reason = "Ball lost: holding the view" }
+        } else if reason.isEmpty {
+            reason = lastBall == nil ? "Waiting for the ball" : "Ball lost: fixed view"
+        }
+        let margin = 4 * Double.pi / 180
+        target = min(leftHoop + margin, max(rightHoop - margin, target))
+
+        let error = target - camera
+        if switching, abs(error) < 3 * Double.pi / 180 { switching = false }
+        let cap = switching ? switchSpeed : followSpeed
+        let desired = abs(error) <= deadZone ? 0 : max(-cap, min(cap, gain * error))
+        let dt = min(0.1, max(0, now - (previousTime ?? (now - 0.033))))
+        let step = acceleration * dt
+        // Braking is never limited, so the camera stops on its target.
+        let rate: Double
+        if abs(desired) < abs(previousRate) && desired * previousRate >= 0 { rate = desired }
+        else { rate = max(previousRate - step, min(previousRate + step, desired)) }
+        previousRate = rate; previousTime = now
+        return Output(rate: rate, target: target, half: current, switching: switching, reason: reason)
+    }
+}

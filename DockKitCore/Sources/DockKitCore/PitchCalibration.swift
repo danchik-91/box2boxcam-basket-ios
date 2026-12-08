@@ -219,6 +219,35 @@ public struct PitchCalibration: Codable, Sendable {
         return result
     }
 
+    /// Basketball court markings (FIBA, 28 × 15 m) when the two taps were the floor under each hoop
+    /// and the camera stands on a sideline: outline, centre line and circle, both keys and both
+    /// three-point lines. Distances come from the hoop-to-hoop length; the width is the measured one.
+    public func courtMarkings(circleSegments: Int = 48) -> [[HybridVector]] {
+        let k = halfLength / 12.425           // ground units per metre (hoops are 1.575 m inside the baseline)
+        let L = halfLength, W = halfWidth, end = halfLength + 1.575 * k
+        func line(_ points: [(Double, Double)]) -> [HybridVector] { points.map { groundPoint(along: $0.0, across: $0.1) } }
+        let segments = max(8, circleSegments)
+        var result = [line([(-end, -W), (end, -W), (end, W), (-end, W), (-end, -W)]), line([(0, -W), (0, W)])]
+        result.append((0...segments).map { i in
+            let t = Double(i) / Double(segments) * 2 * .pi
+            return groundPoint(along: 1.8 * k * cos(t), across: 1.8 * k * sin(t))
+        })
+        let arc = 6.75 * k, corner = min(6.6 * k, W * 0.98)
+        let theta = asin(min(1, corner / arc))
+        for side in [-1.0, 1.0] {
+            let freeThrow = end - 5.8 * k, key = 2.45 * k
+            result.append(line([(side * end, -key), (side * freeThrow, -key), (side * freeThrow, key), (side * end, key)]))
+            var three = [(side * end, -corner), (side * (L - arc * cos(theta)), -corner)]
+            for i in 0...segments {
+                let phi = -theta + 2 * theta * Double(i) / Double(segments)
+                three.append((side * (L - arc * cos(phi)), arc * sin(phi)))
+            }
+            three.append((side * end, corner))
+            result.append(line(three))
+        }
+        return result
+    }
+
     /// Ground point back to a world direction from the camera (height 1).
     public static func direction(to ground: HybridVector) -> PitchVector3 { PitchVector3(ground.x, ground.y, -1) }
 

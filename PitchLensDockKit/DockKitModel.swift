@@ -51,7 +51,15 @@ final class DockKitModel: ObservableObject {
     enum CalibrationStep: Equatable {
         case idle, leftGoal, rightGoal, review
         /// Behind a goal (« une moitié ») the marks are the camera's own goal, then the far one.
-        func instruction(behindGoal: Bool) -> String {
+        func instruction(behindGoal: Bool, basketball: Bool = false) -> String {
+            if basketball {
+                switch self {
+                case .idle: return ""
+                case .leftGoal: return "1/2 — Tap the floor under the left hoop"
+                case .rightGoal: return "2/2 — Tap the floor under the right hoop"
+                case .review: return "Do the court lines fit?"
+                }
+            }
             switch self {
             case .idle: ""
             case .leftGoal: behindGoal ? "1/2 — Touche le pied de ta cage" : "1/2 — Touche le pied de la cage de gauche"
@@ -240,6 +248,9 @@ final class DockKitModel: ObservableObject {
     private var freshnessTask: Task<Void, Never>?
     private var lastDetectionLog = -Double.infinity
     private var policy = BallFollowPolicy()
+    private var basketballPolicy = BasketballHalfPolicy()
+    private var lastBasketballLog = -Double.infinity
+    private var lastBasketballReason = ""
     private var latestTarget: BallTarget?
     private var followTask: Task<Void, Never>?
     private var lastDetectionTime: TimeInterval?
@@ -512,6 +523,7 @@ final class DockKitModel: ObservableObject {
         isFollowing = true
         logRecordingConfiguration()
         policy.reset()
+        basketballPolicy.reset()
         panLeash.reset()
         appendLog(useHybrid ? "Suivi hybride démarré : ballon continu, relais joueurs et orientations." : "Suivi ballon démarré : visée au centre, accélération limitée, arrêt sur perte.")
         followTask = Task { [weak self] in
@@ -529,6 +541,7 @@ final class DockKitModel: ObservableObject {
         isFollowing = false
         logRecordingConfiguration()
         policy.reset()
+        basketballPolicy.reset()
         followVelocity = .zero
         followMessage = message
     }
@@ -619,7 +632,7 @@ final class DockKitModel: ObservableObject {
                 hybridPerformance = people.error ?? String(format: "Joueurs/poses %.0f ms · âge %.0f ms",
                     people.analysisMilliseconds, (now - people.timestamp) * 1000)
             }
-            let zoomed = useAutoZoom ? updateAutoZoom(timestamp: frame.capturedAt) : nil
+            let zoomed = useAutoZoom && session?.isBasketball != true ? updateAutoZoom(timestamp: frame.capturedAt) : nil
             if let hybridDecision, frame.capturedAt - lastHybridLog >= 0.2 {
                 recordingWriter?.append("hybridDecision", at: frame.capturedAt, value: hybridDecision)
                 if let zoomed { recordingWriter?.append("autoZoom", at: frame.capturedAt, value: zoomed) }
@@ -1150,6 +1163,7 @@ final class DockKitModel: ObservableObject {
 
     private func followTick() {
         let now = ProcessInfo.processInfo.systemUptime
+        if session?.isBasketball == true { basketballTick(now: now); return }
         policy.deadZone = deadZone
         policy.maximumSpeed = speed
         policy.minimumConfidence = useHybrid ? 0 : confidenceThreshold
@@ -1183,6 +1197,46 @@ final class DockKitModel: ObservableObject {
         }
         if controller?.updateFollowingVelocity(velocity) != true {
             cancelFollowing(message: "Commande refusée ; réactive le contrôle manuel")
+            appendLog(followMessage)
+        }
+    }
+
+    /// Basketball: fixed view of the active half, pan toward midcourt only, jump on a fast pass
+    /// (BasketballHalfPolicy). Tilt stays where it is. Needs the court (both hoops marked).
+    private func basketballTick(now: TimeInterval) {
+        let yawSign = invertYaw ? -1.0 : 1.0
+        var velocity = MotorVelocity.zero
+        if let court = pitchCalibration, court.goalsInOrder, let axis = attitude.axis(), let pose = cameraPose() {
+            let fieldOfView = 2 * atan(pose.width / 2 / pose.focal)
+            var ball: (azimuth: Double, time: Double)?
+            if let decision = hybridDecision, decision.ballWeight >= 0.5, (decision.ballAge ?? 0) <= 0.3,
+               let point = decision.ballPoint, point.finite, let framePose = cameraPose(at: decision.timestamp) {
+                ball = (court.relativeAzimuth(framePose.ray(point).azimuth), decision.timestamp)
+            }
+            let output = basketballPolicy.update(camera: court.relativeAzimuth(axis.azimuth), fieldOfView: fieldOfView,
+                leftHoop: court.relativeAzimuth(court.leftAzimuth), rightHoop: court.relativeAzimuth(court.rightAzimuth),
+                ball: ball, now: now)
+            // Turning left raises the azimuth; a left command is −yawSign (see calibratedYaw).
+            let cap = MotorController.maximumRate
+            velocity = MotorVelocity(pitch: 0, yaw: max(-cap, min(cap, calibratedYaw(-yawSign * output.rate))))
+            followMessage = (output.half == .left ? "Left half · " : "Right half · ") + output.reason
+            if output.reason != lastBasketballReason || now - lastBasketballLog >= 5 {
+                lastBasketballReason = output.reason; lastBasketballLog = now
+                appendLog(String(format: "Basketball: %@ · %@ · target %.0f° · camera %.0f°", output.half.rawValue, output.reason,
+                                 output.target * 180 / .pi, court.relativeAzimuth(axis.azimuth) * 180 / .pi))
+                recordingWriter?.append("basketball", at: now, value: output)
+            }
+        } else {
+            basketballPolicy.reset()
+            followMessage = pitchCalibration == nil ? "Mark both hoops to start" : "Phone orientation unknown; camera holds"
+        }
+        followVelocity = velocity
+        commandHistory.append((now, hypot(velocity.pitch, velocity.yaw)))
+        commandHistory.removeAll { now - $0.time > 3 }
+        recordingWriter?.append("motorCommand", at: now,
+            value: RecordingMotorCommand(pitch: velocity.pitch, yaw: velocity.yaw, maximumSpeed: MotorController.maximumRate))
+        if controller?.updateFollowingVelocity(velocity) != true {
+            cancelFollowing(message: "Command refused; take manual control again")
             appendLog(followMessage)
         }
     }
@@ -1626,7 +1680,7 @@ extension DockKitModel {
         if pitchLinesTask == nil { startPitchLines() }
         // The markings draw themselves over 1.5 s after the second tap.
         let reveal = pitchRevealStart.map { min(1, (ProcessInfo.processInfo.systemUptime - $0) / 1.5) } ?? 1
-        for full in pitch.markings() {
+        for full in (session?.isBasketball == true ? pitch.courtMarkings() : pitch.markings()) {
             let polyline = reveal >= 1 ? full : Array(full.prefix(max(2, Int(ceil(Double(full.count) * reveal)))))
             var current: [CGPoint] = []
             for (a, b) in zip(polyline, polyline.dropFirst()) {

@@ -99,12 +99,14 @@ struct RecordingConfiguration: Codable, Sendable {
 /// Mode chosen on the home screen. Format, coverage and city stade are recorded only:
 /// they do not change tracking yet.
 struct SessionSetup: Equatable, Sendable {
-    enum Mode: String, Sendable { case match, solo, libre }
+    enum Mode: String, Sendable { case match, solo, libre, basketball }
     enum Coverage: String, Sendable { case full, half }
     var mode: Mode
     var matchFormat: Int? = nil
     var coverage: Coverage? = nil
     var cityStade: Bool? = nil
+
+    var isBasketball: Bool { mode == .basketball }
 
     static func match(format: Int, coverage: Coverage, cityStade: Bool) -> SessionSetup {
         SessionSetup(mode: .match, matchFormat: format, coverage: coverage, cityStade: cityStade)
@@ -117,6 +119,8 @@ struct SessionSetup: Equatable, Sendable {
         // Solo: hybrid without group logic, so the lone player takes over when the ball is lost.
         case .solo: (true, false)
         case .libre: nil
+        // Basketball: hybrid for the ball and players; the half-court policy drives the camera.
+        case .basketball: (true, false)
         }
     }
 
@@ -132,6 +136,7 @@ struct SessionSetup: Equatable, Sendable {
             return text
         case .solo: return "SOLO · BALLON"
         case .libre: return "LIBRE"
+        case .basketball: return "BASKETBALL · FULL COURT"
         }
     }
 }

@@ -48,11 +48,11 @@ struct RootView: View {
     let model: DockKitModel
     @StateObject private var status: AppStatus
     @Environment(\.scenePhase) private var scenePhase
-    @State private var screen = Screen.home
+    @State private var screen = Screen.sport
     @State private var showSettings = false
     @State private var showRecordings = false
 
-    enum Screen: Equatable { case home, match, recording(kickoff: Bool) }
+    enum Screen: Equatable { case sport, home, match, recording(kickoff: Bool) }
 
     init(model: DockKitModel) {
         self.model = model
@@ -63,8 +63,15 @@ struct RootView: View {
         ZStack {
             PL.ground.ignoresSafeArea()
             switch screen {
+            case .sport:
+                SportPickerView(status: status,
+                    onFootball: { screen = .home },
+                    onBasketball: { start(SessionSetup(mode: .basketball), kickoff: true) },
+                    onSettings: { showSettings = true },
+                    onRecordings: { model.stop(); showRecordings = true })
             case .home:
                 HomeView(status: status, onMatch: { screen = .match },
+                    onSport: { screen = .sport },
                     onSolo: { start(SessionSetup(mode: .solo), kickoff: true) },
                     onLibre: { start(SessionSetup(mode: .libre), kickoff: false) },
                     onSettings: { showSettings = true },
@@ -80,8 +87,9 @@ struct RootView: View {
             case .recording(let kickoff):
                 RecordingScreen(model: model, status: status, kickoff: kickoff, onExit: {
                     model.stop()
+                    let wasBasketball = status.session?.isBasketball == true
                     model.endSession()
-                    screen = .home
+                    screen = wasBasketball ? .sport : .home
                 })
             }
         }
@@ -105,12 +113,94 @@ struct RootView: View {
     }
 }
 
+// MARK: Sport choice
+
+/// First screen: football keeps the original app; basketball films a full court from a sideline.
+@MainActor
+struct SportPickerView: View {
+    @ObservedObject var status: AppStatus
+    let onFootball: () -> Void
+    let onBasketball: () -> Void
+    let onSettings: () -> Void
+    let onRecordings: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 10) {
+                    Text("HOOPCAM").plLabel(11, tracking: 0.1)
+                    Spacer(minLength: 0)
+                    HStack(spacing: 6) {
+                        Rectangle().fill(status.connected ? PL.neon : PL.orange).frame(width: 8, height: 8)
+                        Text(status.connected ? "GIMBAL CONNECTED" : "GIMBAL NOT CONNECTED").plLabel(11, tracking: 0.1)
+                    }
+                    .accessibilityElement(children: .combine)
+                    Button(action: onSettings) {
+                        Image(systemName: "gearshape").font(.system(size: 18, weight: .medium))
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Advanced settings")
+                }
+                .frame(minHeight: 44)
+                Text("What are we filming?").plDisplay(28, .extraBold).padding(.top, 16)
+                    .accessibilityAddTraits(.isHeader)
+                sportButton("Basketball", detail: "Camera on the sideline at halfway. Tap both hoops, then it films by itself.",
+                            color: PL.orange, action: onBasketball)
+                    .padding(.top, 32)
+                sportButton("Football", detail: "The original football modes: match, solo and free.",
+                            color: PL.neon, action: onFootball)
+                    .padding(.top, 16)
+                if let recording = status.latestRecording {
+                    Button(action: onRecordings) {
+                        HStack {
+                            Text(HomeView.describe(recording)).plLabel(12, tracking: 0.06).lineLimit(1).minimumScaleFactor(0.7)
+                            Spacer()
+                            Text("→").plLabel(12, tracking: 0)
+                        }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 24)
+                }
+            }
+            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 20)
+            .frame(maxWidth: 430)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.hidden)
+        .background(PL.ground.ignoresSafeArea())
+        .foregroundStyle(PL.paper)
+        .plGrain()
+    }
+
+    private func sportButton(_ title: String, detail: String, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(title).plDisplay(56).lineLimit(1).minimumScaleFactor(0.5)
+                    Text(detail).font(PL.font(14, .light)).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Text("→").plDisplay(22, .extraBold).foregroundStyle(color)
+                    .frame(width: 44, height: 44).background(PL.ground, in: Circle())
+            }
+            .foregroundStyle(PL.ground)
+            .padding(20)
+            .frame(maxWidth: .infinity, minHeight: 170, alignment: .bottomLeading)
+            .background(color)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title + ". " + detail)
+    }
+}
+
 // MARK: Home
 
 @MainActor
 struct HomeView: View {
     @ObservedObject var status: AppStatus
     let onMatch: () -> Void
+    let onSport: () -> Void
     let onSolo: () -> Void
     let onLibre: () -> Void
     let onSettings: () -> Void
@@ -146,7 +236,11 @@ struct HomeView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Text("PL—01").plLabel(11, tracking: 0.1)
+            Button(action: onSport) {
+                Text("← SPORT").plLabel(11, tracking: 0.1).frame(minWidth: 44, minHeight: 44, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Back to the sport choice")
             Spacer(minLength: 0)
             HStack(spacing: 6) {
                 Rectangle().fill(status.connected ? PL.neon : PL.orange).frame(width: 8, height: 8)
