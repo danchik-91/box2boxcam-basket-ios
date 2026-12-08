@@ -75,3 +75,19 @@ func checkBasketballInvalidCourt() async throws {
     let out = policy.update(camera: 0, fieldOfView: 1, leftHoop: -0.2, rightHoop: 0.2, ball: nil, now: 1)
     try expectEqual(out.rate, 0)
 }
+
+func checkBasketballCornersAndContinuous() async throws {
+    var policy = BasketballHalfPolicy()
+    policy.leftCorner = 70 * degree
+    policy.rightCorner = -70 * degree
+    // The near corner sits at the edge of the 60° image (2 % margin): aim 70 − (30 − 1.2) = 41.2°.
+    let left = policy.preset(.left, leftHoop: 50 * degree, rightHoop: -50 * degree, fieldOfView: 60 * degree)
+    try expectTrue(abs(left - 41.2 * degree) < 0.01 * degree)
+    try expectTrue(policy.preset(.right, leftHoop: 50 * degree, rightHoop: -50 * degree, fieldOfView: 60 * degree) < 0)
+    // Continuous mode aims at the ball itself.
+    var court = Court()
+    court.policy.halfLock = false
+    let out = court.run(seconds: 4) { _, _ in 10 * degree }
+    try expectTrue(abs(court.camera - 10 * degree) < 2 * degree)
+    try expectEqual(out.half, .left)
+}

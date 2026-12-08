@@ -18,6 +18,7 @@
 		A00000000000000000000020 = {isa = PBXBuildFile; fileRef = B00000000000000000000020; };
 		A000000000000000000000F1 = {isa = PBXBuildFile; fileRef = B000000000000000000000F1; };
 		A000000000000000000000F2 = {isa = PBXBuildFile; fileRef = B000000000000000000000F2; };
+		A0000000000000000000BB01 = {isa = PBXBuildFile; fileRef = B0000000000000000000BB01; };
 		A00000000000000000000021 = {isa = PBXBuildFile; fileRef = B00000000000000000000021; };
 		A00000000000000000000022 = {isa = PBXBuildFile; fileRef = B00000000000000000000022; };
 		A00000000000000000000001 /* PitchLensDockKitApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000001 /* PitchLensDockKitApp.swift */; };
@@ -58,6 +59,7 @@
 		B00000000000000000000020 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/DockKitCore/AngleLimits.swift; sourceTree = "<group>"; };
 		B000000000000000000000F1 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/DockKitCore/PitchCalibration.swift; sourceTree = "<group>"; };
 		B000000000000000000000F2 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/DockKitCore/PlayerPanLeash.swift; sourceTree = "<group>"; };
+		B0000000000000000000BB01 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/DockKitCore/BasketballHalfPolicy.swift; sourceTree = "<group>"; };
 		B00000000000000000000021 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/DockKitCore/AutoZoomPolicy.swift; sourceTree = "<group>"; };
 		B00000000000000000000022 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/DockKitCore/HighlightDetector.swift; sourceTree = "<group>"; };
 		B00000000000000000000001 /* PitchLensDockKitApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PitchLensDockKitApp.swift; sourceTree = "<group>"; };
@@ -154,6 +156,7 @@
 				B00000000000000000000020,
 				B000000000000000000000F1,
 				B000000000000000000000F2,
+				B0000000000000000000BB01,
 				B00000000000000000000021,
 				B00000000000000000000022,
 				B00000000000000000000007 /* Sources/DockKitCore/MotorController.swift */,
@@ -260,6 +263,7 @@
 				A00000000000000000000020,
 				A000000000000000000000F1,
 				A000000000000000000000F2,
+				A0000000000000000000BB01,
 				A00000000000000000000021,
 				A00000000000000000000022,
 				A0000000000000000000000B /* BallDetector.swift in Sources */,

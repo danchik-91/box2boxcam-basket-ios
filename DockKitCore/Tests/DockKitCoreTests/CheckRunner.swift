@@ -36,6 +36,7 @@ struct CheckRunner {
             ("basketball: follow toward midcourt, then the other half", checkBasketballFollowAndCross),
             ("basketball: fast pass jumps to the other half", checkBasketballFastPass),
             ("basketball: invalid court does not move", checkBasketballInvalidCourt),
+            ("basketball: corners frame each half, continuous mode follows", checkBasketballCornersAndContinuous),
             ("goal taps choose the behind-goal or touchline model", checkGoalModelChoice),
             ("people cut off next to the camera", checkCutOffNearCamera),
             ("camera pose rays and projection round trip", checkCameraPoseProjection),
