@@ -125,7 +125,7 @@ struct SessionSetup: Equatable, Sendable {
     }
 
     /// Small pitches (five, city stade) fit only in the ultra wide (×0.5) lens.
-    var prefersUltraWide: Bool { mode == .match && (cityStade == true || matchFormat == 5) }
+    var prefersUltraWide: Bool { mode == .basketball || (mode == .match && (cityStade == true || matchFormat == 5)) }
 
     var summary: String {
         switch mode {

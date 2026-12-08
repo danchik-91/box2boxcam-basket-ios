@@ -49,14 +49,16 @@ final class DockKitModel: ObservableObject {
     @Published private(set) var session: SessionSetup?
     // Pitch calibration: centre spot and both goals marked on the preview (full pitch, camera on the touchline).
     enum CalibrationStep: Equatable {
-        case idle, leftGoal, rightGoal, review
+        case idle, leftGoal, leftCorner, rightGoal, rightCorner, review
         /// Behind a goal (« une moitié ») the marks are the camera's own goal, then the far one.
         func instruction(behindGoal: Bool, basketball: Bool = false) -> String {
             if basketball {
                 switch self {
                 case .idle: return ""
-                case .leftGoal: return "1/2 — Tap the floor under the left hoop"
-                case .rightGoal: return "2/2 — Tap the floor under the right hoop"
+                case .leftGoal: return "1/4 — Tap the floor under the left hoop"
+                case .leftCorner: return "2/4 — Tap the left court corner nearest to you"
+                case .rightGoal: return "3/4 — Tap the floor under the right hoop"
+                case .rightCorner: return "4/4 — Tap the right court corner nearest to you"
                 case .review: return "Do the court lines fit?"
                 }
             }
@@ -64,10 +66,11 @@ final class DockKitModel: ObservableObject {
             case .idle: ""
             case .leftGoal: behindGoal ? "1/2 — Tap the foot of your goal" : "1/2 — Tap the foot of the left goal"
             case .rightGoal: behindGoal ? "2/2 — Tap the foot of the far goal" : "2/2 — Tap the foot of the right goal"
+            case .leftCorner, .rightCorner: ""
             case .review: "Does the pitch fit?"
             }
         }
-        var marking: Bool { self == .leftGoal || self == .rightGoal }
+        var marking: Bool { self == .leftGoal || self == .rightGoal || self == .leftCorner || self == .rightCorner }
     }
     @Published private(set) var calibrationStep = CalibrationStep.idle
     /// Accepted calibration, used to ignore people off the pitch and to stop the pan beyond the goals.
@@ -78,6 +81,9 @@ final class DockKitModel: ObservableObject {
     @Published private(set) var pitchLines: [[CGPoint]] = []
     let attitude = CameraAttitude()
     private var calibrationRays: [PitchVector3] = []
+    /// Basketball: world azimuths of the near court corner at each end (left, right), from the setup taps.
+    private var pendingCorners: (left: Double, right: Double)?
+    private(set) var courtCorners: (left: Double, right: Double)?
     /// When the markings started to appear, for the drawing animation.
     private var pitchRevealStart: Double?
     private var calibrationWaitTask: Task<Void, Never>?
@@ -249,6 +255,24 @@ final class DockKitModel: ObservableObject {
     private var lastDetectionLog = -Double.infinity
     private var policy = BallFollowPolicy()
     private var basketballPolicy = BasketballHalfPolicy()
+    /// Basketball: hold a fixed view of the active half (true) or follow the ball continuously (false).
+    @Published var basketballHalfLock = UserDefaults.standard.object(forKey: "pitchlens.basketballHalfLock") as? Bool ?? true {
+        didSet { Self.save(basketballHalfLock, "basketballHalfLock"); basketballPolicy.halfLock = basketballHalfLock }
+    }
+    /// Basketball: ball and player analyses per second (10–30); fewer saves battery.
+    @Published var basketballAnalysisRate = UserDefaults.standard.object(forKey: "pitchlens.basketballAnalysisRate") as? Double ?? 30 {
+        didSet {
+            let bounded = basketballAnalysisRate.isFinite ? min(30, max(10, basketballAnalysisRate.rounded())) : 30
+            if bounded != basketballAnalysisRate { basketballAnalysisRate = bounded; return }
+            Self.save(basketballAnalysisRate, "basketballAnalysisRate")
+            applyAnalysisRate()
+        }
+    }
+
+    func applyAnalysisRate() {
+        let limited = session?.isBasketball == true && basketballAnalysisRate < 29.5
+        camera.setMaximumAnalysisRate(limited ? basketballAnalysisRate : nil)
+    }
     private var lastBasketballLog = -Double.infinity
     private var lastBasketballReason = ""
     private var latestTarget: BallTarget?
@@ -1030,6 +1054,8 @@ final class DockKitModel: ObservableObject {
     func beginSession(_ setup: SessionSetup) {
         endSession(restoreLens: false)
         session = setup
+        applyAnalysisRate()
+        basketballPolicy.halfLock = basketballHalfLock
         let ultraWide = setup.prefersUltraWide
         Task { await camera.setUltraWide(ultraWide) }
         if ultraWide { appendLog("Session: ultra wide lens (×0.5) requested.") }
@@ -1056,6 +1082,7 @@ final class DockKitModel: ObservableObject {
             appendLog("Session ended: advanced settings restored.")
         }
         if session != nil { session = nil; logRecordingConfiguration() }
+        applyAnalysisRate()
     }
 
     /// At launch (observers do not run in init): restore stored settings left by an interrupted session.
@@ -1213,12 +1240,20 @@ final class DockKitModel: ObservableObject {
                let point = decision.ballPoint, point.finite, let framePose = cameraPose(at: decision.timestamp) {
                 ball = (court.relativeAzimuth(framePose.ray(point).azimuth), decision.timestamp)
             }
-            let output = basketballPolicy.update(camera: court.relativeAzimuth(axis.azimuth), fieldOfView: fieldOfView,
-                leftHoop: court.relativeAzimuth(court.leftAzimuth), rightHoop: court.relativeAzimuth(court.rightAzimuth),
-                ball: ball, now: now)
-            // Turning left raises the azimuth; a left command is −yawSign (see calibratedYaw).
+            let leftHoop = court.relativeAzimuth(court.leftAzimuth), rightHoop = court.relativeAzimuth(court.rightAzimuth)
+            basketballPolicy.leftCorner = courtCorners.map { court.relativeAzimuth($0.left) }
+            basketballPolicy.rightCorner = courtCorners.map { court.relativeAzimuth($0.right) }
+            let cameraAzimuth = court.relativeAzimuth(axis.azimuth)
+            let output = basketballPolicy.update(camera: cameraAzimuth, fieldOfView: fieldOfView,
+                leftHoop: leftHoop, rightHoop: rightHoop, ball: ball, now: now)
+            // No pan beyond the outermost hoop or corner (plus 4°). Turning left raises the azimuth;
+            // a left command is −yawSign (see calibratedYaw).
+            let margin = 4 * Double.pi / 180
+            let upper = max(leftHoop, basketballPolicy.leftCorner ?? leftHoop) + margin
+            let lower = min(rightHoop, basketballPolicy.rightCorner ?? rightHoop) - margin
+            let rate = AngleLimits.clamp(velocity: output.rate, position: cameraAzimuth, lower: lower, upper: upper)
             let cap = MotorController.maximumRate
-            velocity = MotorVelocity(pitch: 0, yaw: max(-cap, min(cap, calibratedYaw(-yawSign * output.rate))))
+            velocity = MotorVelocity(pitch: 0, yaw: max(-cap, min(cap, -yawSign * rate)))
             followMessage = (output.half == .left ? "Left half · " : "Right half · ") + output.reason
             if output.reason != lastBasketballReason || now - lastBasketballLog >= 5 {
                 lastBasketballReason = output.reason; lastBasketballLog = now
@@ -1552,7 +1587,7 @@ extension DockKitModel {
     /// Taps go to the calibration while it runs, otherwise to the ball selection.
     func handlePreviewTap(_ point: CGPoint) {
         switch calibrationStep {
-        case .leftGoal, .rightGoal: markCalibrationPoint(point)
+        case .leftGoal, .rightGoal, .leftCorner, .rightCorner: markCalibrationPoint(point)
         case .review: break
         case .idle: selectBall(point)
         }
@@ -1569,6 +1604,18 @@ extension DockKitModel {
             return
         }
         calibrationRays.append(ray)
+        if session?.isBasketball == true {
+            switch calibrationRays.count {
+            case 1: calibrationStep = .leftCorner
+                calibrationMessage = "Left hoop marked. Now the corner of the left baseline on your side of the court."
+            case 2: calibrationStep = .rightGoal
+                calibrationMessage = "Left corner marked. Turn toward the right hoop without moving."
+            case 3: calibrationStep = .rightCorner
+                calibrationMessage = "Right hoop marked. Now the corner of the right baseline on your side of the court."
+            default: finishMarks()
+            }
+            return
+        }
         if calibrationRays.count == 1 {
             calibrationStep = .rightGoal
             calibrationMessage = calibratesBehindGoal
@@ -1579,15 +1626,23 @@ extension DockKitModel {
 
     private func finishMarks() {
         let halfMode = calibratesBehindGoal
-        guard calibrationRays.count == 2,
-              let pitch = PitchCalibration.fromGoals(calibrationRays[0], calibrationRays[1], preferBehindGoal: halfMode) else {
+        let basketball = session?.isBasketball == true
+        let hoops = basketball && calibrationRays.count == 4 ? [calibrationRays[0], calibrationRays[2]] : calibrationRays
+        guard hoops.count == 2,
+              let pitch = PitchCalibration.fromGoals(hoops[0], hoops[1], preferBehindGoal: halfMode) else {
             calibrationRays = []
             calibrationStep = .leftGoal
-            calibrationMessage = halfMode
+            calibrationMessage = basketball ? "No court fits these points; start again with the left hoop." : halfMode
                 ? "No pitch fits these two points; start again with your goal."
                 : "No pitch fits these two points; start again with the left goal."
             appendLog("Pitch calibration refused: inconsistent points.")
             return
+        }
+        if basketball {
+            // fromGoals may swap the hoops to put them in order; the corners follow their hoop.
+            let swapped = PitchCalibration.ground(calibrationRays[0]).map { pitch.pitchCoordinates($0).along > 0 } ?? false
+            pendingCorners = swapped ? (calibrationRays[3].azimuth, calibrationRays[1].azimuth)
+                                     : (calibrationRays[1].azimuth, calibrationRays[3].azimuth)
         }
         // The model follows the goals' directions, not the menu: behind a goal or on a touchline.
         let behindGoal = pitch.behindGoal
@@ -1607,6 +1662,8 @@ extension DockKitModel {
     func acceptCalibration() {
         guard let pitch = pendingCalibration else { return }
         pitchCalibration = pitch
+        courtCorners = session?.isBasketball == true ? pendingCorners : nil
+        pendingCorners = nil
         pendingCalibration = nil
         calibrationStep = .idle
         calibrationMessage = ""
@@ -1624,6 +1681,7 @@ extension DockKitModel {
         calibrationWaitTask?.cancel()
         calibrationRays = []
         pendingCalibration = nil
+        pendingCorners = nil
         calibrationStep = .idle
         calibrationMessage = ""
         if pitchCalibration == nil { stopPitchLines() } else { refreshPitchLines() }
@@ -1639,6 +1697,7 @@ extension DockKitModel {
         let had = pitchCalibration != nil || calibrationStep != .idle
         cancelCalibration()
         pitchCalibration = nil
+        courtCorners = nil
         pitchFilterSuspended = false
         nearlyEmptyPitchWindows = 0
         stopPitchLines()

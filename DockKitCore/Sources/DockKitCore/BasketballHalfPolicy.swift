@@ -44,6 +44,14 @@ public struct BasketballHalfPolicy {
     /// A ball older than this is not used; a lost ball keeps the framing that long before the preset.
     public var maximumBallAge = 0.3
     public var lostBallHold = 1.5
+    /// True: fixed view of the active half. False: follow the ball continuously (half still tracked).
+    public var halfLock = true
+    /// Relative azimuths of the court corner nearest to the camera at each end, when marked. The
+    /// fixed view then puts that corner at the edge of the image, so no space beyond it is filmed.
+    public var leftCorner: Double?
+    public var rightCorner: Double?
+    /// Part of the field of view kept beyond the corner.
+    public var cornerMargin = 0.02
 
     public private(set) var half: Half?
     public private(set) var switching = false
@@ -64,6 +72,11 @@ public struct BasketballHalfPolicy {
     /// the image, otherwise the hoop kept inside the image with a margin.
     public func preset(_ half: Half, leftHoop: Double, rightHoop: Double, fieldOfView: Double) -> Double {
         let span = abs(half == .left ? leftHoop : rightHoop)
+        if let corner = half == .left ? leftCorner : rightCorner, corner.isFinite, half.sign * corner > 0 {
+            // Corner at the edge of the image, but never aim past the corner or short of the centre line.
+            let aim = abs(corner) - max(0, fieldOfView / 2 - cornerMargin * fieldOfView)
+            return half.sign * min(abs(corner), max(0, aim))
+        }
         let reach = max(0, fieldOfView / 2 - hoopMargin * fieldOfView)
         return half.sign * min(span, max(span / 2, span - reach))
     }
@@ -126,7 +139,15 @@ public struct BasketballHalfPolicy {
         let s = current.sign
         let preset = self.preset(current, leftHoop: leftHoop, rightHoop: rightHoop, fieldOfView: fieldOfView)
         var target = preset
-        if let b = freshBall {
+        if !halfLock {
+            if let b = freshBall {
+                target = b; heldTarget = (b, now)
+                if reason.isEmpty { reason = "Following the ball" }
+            } else if let held = heldTarget, now - held.time <= lostBallHold {
+                target = held.value
+                if reason.isEmpty { reason = "Ball lost: holding the view" }
+            } else if reason.isEmpty { reason = lastBall == nil ? "Waiting for the ball" : "Ball lost: fixed view" }
+        } else if let b = freshBall {
             // Keep the ball inside the image on the midcourt side; never further than the preset.
             let candidate = b + s * edgeFraction * fieldOfView
             if s * candidate < s * preset {
@@ -141,7 +162,9 @@ public struct BasketballHalfPolicy {
             reason = lastBall == nil ? "Waiting for the ball" : "Ball lost: fixed view"
         }
         let margin = 4 * Double.pi / 180
-        target = min(leftHoop + margin, max(rightHoop - margin, target))
+        let upper = max(leftHoop, leftCorner ?? leftHoop) + margin
+        let lower = min(rightHoop, rightCorner ?? rightHoop) - margin
+        target = min(upper, max(lower, target))
 
         let error = target - camera
         if switching, abs(error) < 3 * Double.pi / 180 { switching = false }

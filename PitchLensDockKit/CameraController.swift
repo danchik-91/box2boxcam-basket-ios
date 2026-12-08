@@ -381,6 +381,7 @@ final class CameraController: ObservableObject {
         detector.setLocalSearchWindow(enabled: enabled, followThreshold: followThreshold)
     }
     func setStaticCandidateFilter(enabled: Bool) { detector.setStaticCandidateFilter(enabled: enabled) }
+    func setMaximumAnalysisRate(_ rate: Double?) { detector.setMaximumAnalysisRate(rate) }
 
     private func resetDetector(enabled: Bool) {
         let shouldEnable = enabled && wantsRunning && isRunning && !isSwitchingCamera

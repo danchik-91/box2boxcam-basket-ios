@@ -95,6 +95,16 @@ final class BallDetector: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var searchWindow = BallSearchWindowPolicy()
     private var staticFilterEnabled = false
     private var staticFilter = StaticCandidateFilter()
+    /// Minimum time between two analyses (0: every frame). Fewer analyses save battery.
+    private var minimumAnalysisInterval = 0.0
+    private var lastAnalysisStart = -Double.infinity
+
+    func setMaximumAnalysisRate(_ rate: Double?) {
+        queue.async {
+            // 5 % slack so a 30 fps camera still gives 10, 15 or 30 analyses per second.
+            self.minimumAnalysisInterval = rate.map { 0.95 / max(1, $0) } ?? 0
+        }
+    }
 
     func setStaticCandidateFilter(enabled: Bool) {
         queue.async {
@@ -145,6 +155,10 @@ final class BallDetector: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                        from connection: AVCaptureConnection) {
         guard enabled, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let now = ProcessInfo.processInfo.systemUptime
+        if minimumAnalysisInterval > 0 {
+            guard now - lastAnalysisStart >= minimumAnalysisInterval else { return }
+            lastAnalysisStart = now
+        }
         captureSequence += 1
         let device = (connection.inputPorts.first(where: { $0.mediaType == .video })?.input as? AVCaptureDeviceInput)?.device
         func finite(_ value: Double?) -> Double? { value.flatMap { $0.isFinite ? $0 : nil } }
