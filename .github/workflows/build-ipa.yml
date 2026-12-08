@@ -1,4 +1,4 @@
-# Builds an unsigned .ipa on a free GitHub macOS runner.
+# Builds an unsigned .ipa on free GitHub runners.
 # Install it on an iPhone with Sideloadly (it signs the app with your own Apple ID).
 name: Build iPhone app
 
@@ -8,15 +8,12 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
-    runs-on: macos-15-intel  # arm64 macOS runners were stuck in queue (Dec 2026)
-    timeout-minutes: 60
+  models:
+    # Core ML export works on Linux, and Linux runners are fast and always available.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
 
       - name: Cache models
         id: models
@@ -25,16 +22,46 @@ jobs:
           path: PitchLensDockKit/Models
           key: models-${{ hashFiles('scripts/fetch-models.sh', 'scripts/export-person-models.py') }}
 
+      - uses: actions/setup-python@v5
+        if: steps.models.outputs.cache-hit != 'true'
+        with:
+          python-version: "3.12"
+
       - name: Fetch and export models
         if: steps.models.outputs.cache-hit != 'true'
         run: scripts/fetch-models.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: models
+          path: PitchLensDockKit/Models
+          retention-days: 3
+
+  build:
+    needs: models
+    # arm64 macOS runners were stuck in queue (Dec 2026); Intel ones start right away.
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: models
+          path: PitchLensDockKit/Models
+
+      - name: Use the newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          newest=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$newest"
+          xcodebuild -version
 
       - name: Core checks
         run: swift run --package-path DockKitCore MotorControllerChecks
 
       - name: Build app (unsigned)
         run: |
-          xcodebuild -version
           xcodebuild -project PitchLensDockKit.xcodeproj \
             -scheme PitchLensDockKit -configuration Release \
             -destination 'generic/platform=iOS' \
