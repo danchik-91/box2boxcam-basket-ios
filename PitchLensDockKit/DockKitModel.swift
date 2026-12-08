@@ -62,7 +62,7 @@ final class DockKitModel: ObservableObject {
                 case .review: return "Do the court lines fit?"
                 }
             }
-            switch self {
+            return switch self {
             case .idle: ""
             case .leftGoal: behindGoal ? "1/2 — Tap the foot of your goal" : "1/2 — Tap the foot of the left goal"
             case .rightGoal: behindGoal ? "2/2 — Tap the foot of the far goal" : "2/2 — Tap the foot of the right goal"
