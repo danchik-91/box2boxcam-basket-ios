@@ -49,16 +49,17 @@ final class DockKitModel: ObservableObject {
     @Published private(set) var session: SessionSetup?
     // Pitch calibration: centre spot and both goals marked on the preview (full pitch, camera on the touchline).
     enum CalibrationStep: Equatable {
-        case idle, leftGoal, leftCorner, rightGoal, rightCorner, review
+        case idle, centerLine, leftGoal, leftCorner, rightGoal, rightCorner, review
         /// Behind a goal (« une moitié ») the marks are the camera's own goal, then the far one.
         func instruction(behindGoal: Bool, basketball: Bool = false) -> String {
             if basketball {
                 switch self {
                 case .idle: return ""
-                case .leftGoal: return "1/4 — Tap the floor under the left hoop"
-                case .leftCorner: return "2/4 — Tap the left court corner nearest to you"
-                case .rightGoal: return "3/4 — Tap the floor under the right hoop"
-                case .rightCorner: return "4/4 — Tap the right court corner nearest to you"
+                case .centerLine: return "1/5 — Line up the guide with the centre line"
+                case .leftGoal: return "2/5 — Tap the left hoop"
+                case .leftCorner: return "3/5 — Tap the left court corner nearest to you"
+                case .rightGoal: return "4/5 — Tap the right hoop"
+                case .rightCorner: return "5/5 — Tap the right court corner nearest to you"
                 case .review: return "Do the court lines fit?"
                 }
             }
@@ -66,7 +67,7 @@ final class DockKitModel: ObservableObject {
             case .idle: ""
             case .leftGoal: behindGoal ? "1/2 — Tap the foot of your goal" : "1/2 — Tap the foot of the left goal"
             case .rightGoal: behindGoal ? "2/2 — Tap the foot of the far goal" : "2/2 — Tap the foot of the right goal"
-            case .leftCorner, .rightCorner: ""
+            case .leftCorner, .rightCorner, .centerLine: ""
             case .review: "Does the pitch fit?"
             }
         }
@@ -87,6 +88,12 @@ final class DockKitModel: ObservableObject {
     /// When the markings started to appear, for the drawing animation.
     private var pitchRevealStart: Double?
     private var calibrationWaitTask: Task<Void, Never>?
+    /// Basketball calibration (Danil, 9 Dec 2026): the user lines up the centre line, the gimbal then
+    /// turns 45° to each side for the hoop and corner taps, and comes back to the centre.
+    private var centerLineAzimuth: Double?
+    private var turnTask: Task<Void, Never>?
+    @Published private(set) var isTurningCamera = false
+    static let calibrationTurn = 45 * Double.pi / 180
     private var pitchLinesTask: Task<Void, Never>?
     private var pitchFilterCounts = (kept: 0, removed: 0)
     /// The accepted pitch removed nearly every player for 10 s: it is still drawn but no longer filters.
@@ -1597,6 +1604,14 @@ extension DockKitModel {
         pendingCalibration = nil
         pitchRevealStart = nil
         pitchNotice = nil
+        centerLineAzimuth = nil
+        if session?.isBasketball == true {
+            calibrationStep = .centerLine
+            calibrationMessage = "Turn the camera (swipe the image) until the white guide lies on the court's centre line, then tap Next. Don't move the stand afterwards."
+            startPitchLines()
+            appendLog("Court calibration started: centre line first.")
+            return
+        }
         calibrationStep = .leftGoal
         calibrationMessage = calibratesBehindGoal
             ? "The goal in front of you: in the middle, between the posts, where it touches the ground. Don't move from your spot."
@@ -1622,7 +1637,7 @@ extension DockKitModel {
     func handlePreviewTap(_ point: CGPoint) {
         switch calibrationStep {
         case .leftGoal, .rightGoal, .leftCorner, .rightCorner: markCalibrationPoint(point)
-        case .review: break
+        case .review, .centerLine: break
         case .idle: selectBall(point)
         }
     }
@@ -1633,7 +1648,8 @@ extension DockKitModel {
             return
         }
         let ray = pose.ray(HybridVector(Double(point.x), Double(point.y)))
-        guard PitchCalibration.ground(ray) != nil else {
+        let hoopTap = session?.isBasketball == true && (calibrationStep == .leftGoal || calibrationStep == .rightGoal)
+        guard hoopTap || PitchCalibration.ground(ray) != nil else {
             calibrationMessage = "This point is above the horizon: tap the ground."
             return
         }
@@ -1641,12 +1657,19 @@ extension DockKitModel {
         if session?.isBasketball == true {
             switch calibrationRays.count {
             case 1: calibrationStep = .leftCorner
-                calibrationMessage = "Left hoop marked. Now the corner of the left baseline on your side of the court."
+                calibrationMessage = "Left hoop marked. Now the corner of the left baseline on your side of the court (swipe the image if it is out of view)."
             case 2: calibrationStep = .rightGoal
-                calibrationMessage = "Left corner marked. Turn toward the right hoop without moving."
+                if let center = centerLineAzimuth {
+                    calibrationMessage = "Left corner marked. Turning right…"
+                    turnCamera(to: center - Self.calibrationTurn, then: "Tap the right hoop (swipe the image if it is out of view).")
+                } else { calibrationMessage = "Left corner marked. Turn toward the right hoop without moving." }
             case 3: calibrationStep = .rightCorner
-                calibrationMessage = "Right hoop marked. Now the corner of the right baseline on your side of the court."
-            default: finishMarks()
+                calibrationMessage = "Right hoop marked. Now the corner of the right baseline on your side of the court (swipe the image if it is out of view)."
+            default:
+                finishMarks()
+                if let center = centerLineAzimuth, calibrationStep == .review {
+                    turnCamera(to: center, then: "Check that the drawn lines match the court, then confirm.")
+                }
             }
             return
         }
@@ -1662,7 +1685,7 @@ extension DockKitModel {
         let halfMode = calibratesBehindGoal
         let basketball = session?.isBasketball == true
         let hoops = basketball && calibrationRays.count == 4 ? [calibrationRays[0], calibrationRays[2]] : calibrationRays
-        // Basketball: the court comes from the two near corners (on the floor); the hoops hang 3.05 m up.
+        // Basketball: the court comes from the two near corners, clear marks on the floor; hoop taps give directions only.
         var court: PitchCalibration?
         if basketball, calibrationRays.count == 4 {
             let r = calibrationRays
@@ -1681,7 +1704,12 @@ extension DockKitModel {
                 refreshPitchLines()
                 return
             }
-            appendLog("Court from the corners refused (corner taps above the horizon or inconsistent); using the hoops.")
+            appendLog("Court calibration refused: corners above the horizon or hoops out of order.")
+            calibrationRays = []
+            calibrationStep = .leftGoal
+            calibrationMessage = "No court fits these points. Tap the left hoop again, then the corner where the lines meet on the floor."
+            if let center = centerLineAzimuth { turnCamera(to: center + Self.calibrationTurn, then: nil) }
+            return
         }
         guard hoops.count == 2,
               let pitch = PitchCalibration.fromGoals(hoops[0], hoops[1], preferBehindGoal: halfMode) else {
@@ -1732,7 +1760,69 @@ extension DockKitModel {
     }
 
     /// Leaves the marking; a calibration accepted before stays in use.
+    /// Basketball: the guide lies on the centre line; turn left for the left hoop and corner.
+    func confirmCenterLine() {
+        guard calibrationStep == .centerLine else { return }
+        guard let axis = attitude.axis() else {
+            calibrationMessage = "Phone orientation unknown; retry in a moment."
+            return
+        }
+        centerLineAzimuth = axis.azimuth
+        calibrationStep = .leftGoal
+        calibrationMessage = "Centre line marked. Turning left…"
+        appendLog(String(format: "Court calibration: centre line at azimuth %.1f°.", axis.azimuth * 180 / .pi))
+        turnCamera(to: axis.azimuth + Self.calibrationTurn, then: "Tap the left hoop (swipe the image if it is out of view).")
+    }
+
+    /// Swipe on the preview while calibrating: the image follows the finger, so a swipe of the whole
+    /// image width turns by one field of view (positive fraction: finger moved right, camera turns left).
+    func nudgeCamera(byImageFraction fraction: Double) {
+        guard calibrationStep != .idle, fraction.isFinite, abs(fraction) >= 0.02, let axis = attitude.axis(), let pose = cameraPose() else { return }
+        let fieldOfView = 2 * atan(pose.width / 2 / pose.focal)
+        turnCamera(to: axis.azimuth + max(-1, min(1, fraction)) * fieldOfView, then: nil)
+    }
+
+    /// Closed-loop turn to a world azimuth with the gimbal, 6 s at most; the camera stops on it.
+    func turnCamera(to azimuth: Double, then message: String?) {
+        turnTask?.cancel()
+        guard let controller, azimuth.isFinite else {
+            if let message { calibrationMessage = message }
+            return
+        }
+        if isFollowing { stop(message: "Calibration in progress") }
+        isTurningCamera = true
+        turnTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.isTurningCamera = false }
+            // Motors may still be stopping: wait for them (1 s at most).
+            for _ in 0..<20 {
+                if self.canMove { break }
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+            }
+            guard self.canMove, controller.startFollowing() else {
+                self.calibrationMessage = (message ?? "") + " (gimbal unavailable: turn the phone by hand)"
+                return
+            }
+            let yawSign = self.invertYaw ? -1.0 : 1.0
+            let start = ProcessInfo.processInfo.systemUptime
+            var settled = 0
+            while !Task.isCancelled, ProcessInfo.processInfo.systemUptime - start < 6 {
+                guard let axis = self.attitude.axis() else { break }
+                let error = PlayerPanLeash.wrapped(azimuth - axis.azimuth)
+                if abs(error) < 1 * Double.pi / 180 { settled += 1; if settled >= 3 { break } } else { settled = 0 }
+                let rate = max(-0.8, min(0.8, 2.5 * error))
+                guard controller.updateFollowingVelocity(MotorVelocity(pitch: 0, yaw: -yawSign * rate)) else { break }
+                do { try await Task.sleep(for: .milliseconds(66)) } catch { break }
+            }
+            _ = controller.updateFollowingVelocity(.zero)
+            controller.stop()
+            if let message, !Task.isCancelled { self.calibrationMessage = message }
+        }
+    }
+
     func cancelCalibration() {
+        turnTask?.cancel()
+        centerLineAzimuth = nil
         calibrationWaitTask?.cancel()
         calibrationRays = []
         pendingCalibration = nil

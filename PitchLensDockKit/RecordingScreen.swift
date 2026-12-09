@@ -20,6 +20,16 @@ struct RecordingScreen: View {
             let landscape = geometry.size.width > geometry.size.height
             ZStack {
                 LivePreviewLayer(model: model, diagnosticTop: landscape ? 74 : 132)
+                    // Basketball calibration: swipe the image to turn the gimbal (the image follows the finger).
+                    .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
+                        guard basketball, calibrating, geometry.size.width > 0 else { return }
+                        model.nudgeCamera(byImageFraction: Double(value.translation.width / geometry.size.width))
+                    })
+                if basketball && status.calibrationStep == .centerLine {
+                    // Guide to line up with the court's centre line.
+                    Rectangle().fill(Color.white).frame(width: 3).shadow(color: .black.opacity(0.6), radius: 2)
+                        .frame(maxHeight: .infinity).allowsHitTesting(false)
+                }
                 hud(landscape: landscape)
                     .padding(.horizontal, landscape ? 20 : 16)
                     .padding(.vertical, landscape ? 12 : 10)
@@ -228,7 +238,9 @@ struct RecordingScreen: View {
                 if kickoff { startKickoff() }
             }
             pillButton("Start again", filled: false) { model.beginCalibration() }
-        } else if status.connected {
+        } else if basketball && status.calibrationStep == .centerLine {
+            pillButton("Next", filled: true) { model.confirmCenterLine() }
+        } else if status.connected && !basketball {
             HStack(spacing: 6) {
                 arrow("arrow.left", .left, "Turn left")
                 VStack(spacing: 6) {
@@ -251,7 +263,7 @@ struct RecordingScreen: View {
             model.beginCalibration()
         }
         .accessibilityHint(behindGoal ? "Tap the foot of your goal, then the far goal, to locate the pitch"
-                                      : "Tap the foot of both goals (or the floor under both hoops) to locate the court")
+                                      : (basketball ? "Line up the centre line, then tap each hoop and the near corner on each side" : "Tap the foot of both goals to locate the pitch"))
     }
 
     private var removePitchButton: some View {

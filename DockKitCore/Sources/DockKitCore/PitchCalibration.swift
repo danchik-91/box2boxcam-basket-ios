@@ -151,8 +151,9 @@ public struct PitchCalibration: Codable, Sendable {
     }
 
     /// Basketball court from the two baseline corners on the camera's side (on the floor) and the
-    /// two hoops. Hoops hang 3.05 m up, so their rays must not be cut with the floor (9 Dec 2026:
-    /// that put the drawn court far beyond the real one). The corners give the near sideline and the
+    /// two hoops. 9 Dec 2026: built from the floor under each hoop, an unmarked spot, the drawn
+    /// court lay far beyond the real one. The hoops (tapped on the rim, 3.05 m up, or below it) now
+    /// only give directions; their rays are never cut with the floor. The corners give the near sideline and the
     /// scale (28 m between them); the court is 15 m wide; the hoops sit on the long axis 1.575 m
     /// inside each baseline. The hoop taps only give the pan limits (azimuths) and the left/right order.
     public init?(leftHoop: PitchVector3, rightHoop: PitchVector3, leftCorner: PitchVector3, rightCorner: PitchVector3) {
