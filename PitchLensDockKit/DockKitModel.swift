@@ -1055,6 +1055,7 @@ final class DockKitModel: ObservableObject {
         endSession(restoreLens: false)
         session = setup
         applyAnalysisRate()
+        if setup.isBasketball { camera.setDetectorProfile(.generalCOCO); appendLog("Basketball: general sports ball detector.") }
         basketballPolicy.halfLock = basketballHalfLock
         let ultraWide = setup.prefersUltraWide
         Task { await camera.setUltraWide(ultraWide) }
@@ -1080,6 +1081,10 @@ final class DockKitModel: ObservableObject {
             if useHybrid == backup.presetHybrid { useHybrid = backup.useHybrid }
             if hybridStayWithGroup == backup.presetStayWithGroup { hybridStayWithGroup = backup.stayWithGroup }
             appendLog("Session ended: advanced settings restored.")
+        }
+        if session?.isBasketball == true {
+            let saved = UserDefaults.standard.string(forKey: "pitchlens.detectorProfile").flatMap(BallDetectorProfile.init(rawValue:))
+            camera.setDetectorProfile(saved ?? .smallV006)
         }
         if session != nil { session = nil; logRecordingConfiguration() }
         applyAnalysisRate()

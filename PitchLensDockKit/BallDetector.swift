@@ -6,12 +6,18 @@ import Vision
 enum BallDetectorProfile: String, CaseIterable, Identifiable, Sendable {
     // The open box2boxcam ball model v1.0 (YOLO26s, 960 px), downloaded by scripts/fetch-models.sh.
     case smallV006
+    // Stock COCO YOLO26s (the people model): its « sports ball » class also finds basketballs.
+    // Used by basketball sessions until a basketball-trained model exists.
+    case generalCOCO
     var id: String { rawValue }
-    var title: String { "box2boxcam ball v1.0" }
-    var resource: String { "PitchLensBallSmallV006" }
+    var title: String { self == .smallV006 ? "box2boxcam ball v1.0 (football)" : "General sports ball (COCO)" }
+    var resource: String { self == .smallV006 ? "PitchLensBallSmallV006" : "PitchLensPeople" }
     var label: String { "sports ball" }
     var floor: Double { 0.10 }
-    var description: String { "YOLO26 Small · 960 px · open model from Hugging Face." }
+    var description: String {
+        self == .smallV006 ? "YOLO26 Small · 960 px · open model from Hugging Face, trained on football."
+                           : "Stock YOLO26 Small · 960 px · COCO « sports ball » class; any ball, not trained on basketball."
+    }
 }
 
 struct BallDetectionFrame: Sendable {
