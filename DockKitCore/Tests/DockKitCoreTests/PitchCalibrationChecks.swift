@@ -133,3 +133,35 @@ func checkCameraPoseProjection() async throws {
     let spot = look.project(PitchCalibration.direction(to: pitch.middle))
     try expectTrue(spot != nil && close(spot!.x, 0.5, 1e-9) && close(spot!.y, 0.5, 1e-9))
 }
+
+/// 9 Dec 2026 court test: hoops are 3.05 m up, so the court comes from the near corners.
+func checkBasketballCornerCalibration() async throws {
+    // 28 × 15 m court, near sideline y = 0, camera 1.5 m high at (−3, −2), looking along +y.
+    let h = 1.5, cx = -3.0, cy = -2.0
+    func floor(_ x: Double, _ y: Double) -> PitchVector3 { PitchVector3(x - cx, y - cy, -h) }
+    func hoop(_ x: Double) -> PitchVector3 { PitchVector3(x - cx, 7.5 - cy, 3.05 - h) }  // above the horizon
+    guard let court = PitchCalibration(leftHoop: hoop(-12.425), rightHoop: hoop(12.425),
+                                       leftCorner: floor(-14, 0), rightCorner: floor(14, 0)) else {
+        throw NSError(domain: "check", code: 20)
+    }
+    try expectTrue(close(court.halfLength, 12.425 / h, 1e-9) && close(court.halfWidth, 7.5 / h, 1e-9))
+    try expectTrue(close(court.middle.x, 3 / h, 1e-9) && close(court.middle.y, 9.5 / h, 1e-9))
+    try expectTrue(court.goalsInOrder && !court.behindGoal)
+    try expectTrue(court.containsFoot(floor(5, 10)))          // player on the court
+    try expectFalse(court.containsFoot(floor(5, 17.5)))       // bench beyond the far sideline
+    try expectFalse(court.containsFoot(floor(17, 5)))         // behind the right baseline
+    try expectTrue(court.isBehindNearTouchline(floor(0, -1.8)))  // spare ball by the camera
+    try expectFalse(court.isBehindNearTouchline(floor(0, 0.5)))
+    let corner = court.nearCorner(-1)
+    try expectTrue(close(corner.x, -11 / h, 1e-9) && close(corner.y, 2 / h, 1e-9))
+    // Corners tapped in the other order still follow their hoop.
+    guard let swapped = PitchCalibration(leftHoop: hoop(-12.425), rightHoop: hoop(12.425),
+                                         leftCorner: floor(14, 0), rightCorner: floor(-14, 0)) else {
+        throw NSError(domain: "check", code: 21)
+    }
+    try expectTrue(close(swapped.middle.x, court.middle.x, 1e-9) && close(swapped.middle.y, court.middle.y, 1e-9))
+    try expectTrue(close(swapped.along.x, 1, 1e-9))
+    // Corner rays above the horizon give no court.
+    try expectTrue(PitchCalibration(leftHoop: hoop(-12.425), rightHoop: hoop(12.425),
+                                    leftCorner: PitchVector3(-11, 2, 0.1), rightCorner: floor(14, 0)) == nil)
+}

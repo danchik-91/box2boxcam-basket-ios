@@ -273,6 +273,18 @@ final class DockKitModel: ObservableObject {
         let limited = session?.isBasketball == true && basketballAnalysisRate < 29.5
         camera.setMaximumAnalysisRate(limited ? basketballAnalysisRate : nil)
     }
+    /// Basketball: use the ultra wide (×0.5) lens; off keeps the main lens (better image, 9 Dec 2026).
+    @Published var basketballUltraWide = UserDefaults.standard.object(forKey: "pitchlens.basketballUltraWide") as? Bool ?? false {
+        didSet {
+            Self.save(basketballUltraWide, "basketballUltraWide")
+            if session?.isBasketball == true { let wide = basketballUltraWide; Task { await camera.setUltraWide(wide) } }
+        }
+    }
+    /// Basketball: best ball proposal on the court, straight from the detector (9 Dec 2026: going
+    /// through the football mixer, the ball weight stayed at 0 % and the half never changed).
+    private var basketballBall: (point: HybridVector, confidence: Double, time: Double)?
+    private var basketballPlayers: (feet: [HybridVector], time: Double)?
+    static let basketballBallFloor = 0.15
     private var lastBasketballLog = -Double.infinity
     private var lastBasketballReason = ""
     private var latestTarget: BallTarget?
@@ -547,7 +559,7 @@ final class DockKitModel: ObservableObject {
         isFollowing = true
         logRecordingConfiguration()
         policy.reset()
-        basketballPolicy.reset()
+        basketballPolicy.reset(); basketballBall = nil; basketballPlayers = nil
         panLeash.reset()
         appendLog(useHybrid ? "Hybrid tracking started: steady ball, players handover and orientations." : "Ball tracking started: aim at the center, limited acceleration, stop when lost.")
         followTask = Task { [weak self] in
@@ -565,7 +577,7 @@ final class DockKitModel: ObservableObject {
         isFollowing = false
         logRecordingConfiguration()
         policy.reset()
-        basketballPolicy.reset()
+        basketballPolicy.reset(); basketballBall = nil; basketballPlayers = nil
         followVelocity = .zero
         followMessage = message
     }
@@ -661,6 +673,19 @@ final class DockKitModel: ObservableObject {
                 recordingWriter?.append("hybridDecision", at: frame.capturedAt, value: hybridDecision)
                 if let zoomed { recordingWriter?.append("autoZoom", at: frame.capturedAt, value: zoomed) }
                 lastHybridLog = frame.capturedAt
+            }
+        }
+        if session?.isBasketball == true {
+            let floor = min(confidenceThreshold, Self.basketballBallFloor)
+            if let best = ballsOnPitch(frame.candidates, at: frame.capturedAt).filter({ $0.confidence >= floor && $0.x.isFinite && $0.y.isFinite })
+                .max(by: { $0.confidence < $1.confidence }) {
+                basketballBall = (HybridVector(best.x, best.y), best.confidence, frame.capturedAt)
+            }
+            if let people = peopleOnPitch(peopleInPlay(frame.hybridPeople)), people.error == nil {
+                basketballPlayers = (people.people.map { person in
+                    let ankles = person.joints.count == 17 ? [person.joints[15], person.joints[16]].filter { $0.confidence >= 0.4 && $0.point.finite } : []
+                    return ankles.isEmpty ? person.foot : ankles.map(\.point).reduce(.zero, +) / Double(ankles.count)
+                }, people.timestamp)
             }
         }
         observation.update(candidates: ballsOnPitch(frame.candidates, at: frame.capturedAt), timestamp: frame.capturedAt,
@@ -1057,7 +1082,7 @@ final class DockKitModel: ObservableObject {
         applyAnalysisRate()
         if setup.isBasketball { camera.setDetectorProfile(.generalCOCO); appendLog("Basketball: general sports ball detector.") }
         basketballPolicy.halfLock = basketballHalfLock
-        let ultraWide = setup.prefersUltraWide
+        let ultraWide = setup.isBasketball ? basketballUltraWide : setup.prefersUltraWide
         Task { await camera.setUltraWide(ultraWide) }
         if ultraWide { appendLog("Session: ultra wide lens (×0.5) requested.") }
         if let preset = setup.preset {
@@ -1241,16 +1266,19 @@ final class DockKitModel: ObservableObject {
         if let court = pitchCalibration, court.goalsInOrder, let axis = attitude.axis(), let pose = cameraPose() {
             let fieldOfView = 2 * atan(pose.width / 2 / pose.focal)
             var ball: (azimuth: Double, time: Double)?
-            if let decision = hybridDecision, decision.ballWeight >= 0.5, (decision.ballAge ?? 0) <= 0.3,
-               let point = decision.ballPoint, point.finite, let framePose = cameraPose(at: decision.timestamp) {
-                ball = (court.relativeAzimuth(framePose.ray(point).azimuth), decision.timestamp)
+            if let seen = basketballBall, now - seen.time <= 0.3, let framePose = cameraPose(at: seen.time) {
+                ball = (court.relativeAzimuth(framePose.ray(seen.point).azimuth), seen.time)
+            }
+            var players: [Double]?
+            if let seen = basketballPlayers, now - seen.time <= 0.6, let framePose = cameraPose(at: seen.time) {
+                players = seen.feet.map { court.relativeAzimuth(framePose.ray($0).azimuth) }
             }
             let leftHoop = court.relativeAzimuth(court.leftAzimuth), rightHoop = court.relativeAzimuth(court.rightAzimuth)
             basketballPolicy.leftCorner = courtCorners.map { court.relativeAzimuth($0.left) }
             basketballPolicy.rightCorner = courtCorners.map { court.relativeAzimuth($0.right) }
             let cameraAzimuth = court.relativeAzimuth(axis.azimuth)
             let output = basketballPolicy.update(camera: cameraAzimuth, fieldOfView: fieldOfView,
-                leftHoop: leftHoop, rightHoop: rightHoop, ball: ball, now: now)
+                leftHoop: leftHoop, rightHoop: rightHoop, ball: ball, players: players, now: now)
             // No pan beyond the outermost hoop or corner (plus 4°). Turning left raises the azimuth;
             // a left command is −yawSign (see calibratedYaw).
             let margin = 4 * Double.pi / 180
@@ -1262,8 +1290,9 @@ final class DockKitModel: ObservableObject {
             followMessage = (output.half == .left ? "Left half · " : "Right half · ") + output.reason
             if output.reason != lastBasketballReason || now - lastBasketballLog >= 5 {
                 lastBasketballReason = output.reason; lastBasketballLog = now
-                appendLog(String(format: "Basketball: %@ · %@ · target %.0f° · camera %.0f°", output.half.rawValue, output.reason,
-                                 output.target * 180 / .pi, court.relativeAzimuth(axis.azimuth) * 180 / .pi))
+                appendLog(String(format: "Basketball: %@ · %@ · target %.0f° · camera %.0f° · ball %@ · players %d", output.half.rawValue, output.reason,
+                                 output.target * 180 / .pi, court.relativeAzimuth(axis.azimuth) * 180 / .pi,
+                                 ball.map { String(format: "%.0f°", $0.azimuth * 180 / .pi) } ?? "none", players?.count ?? 0))
                 recordingWriter?.append("basketball", at: now, value: output)
             }
         } else {
@@ -1633,6 +1662,27 @@ extension DockKitModel {
         let halfMode = calibratesBehindGoal
         let basketball = session?.isBasketball == true
         let hoops = basketball && calibrationRays.count == 4 ? [calibrationRays[0], calibrationRays[2]] : calibrationRays
+        // Basketball: the court comes from the two near corners (on the floor); the hoops hang 3.05 m up.
+        var court: PitchCalibration?
+        if basketball, calibrationRays.count == 4 {
+            let r = calibrationRays
+            court = [PitchCalibration(leftHoop: r[0], rightHoop: r[2], leftCorner: r[1], rightCorner: r[3]),
+                     PitchCalibration(leftHoop: r[2], rightHoop: r[0], leftCorner: r[3], rightCorner: r[1])]
+                .compactMap { $0 }.first { $0.goalsInOrder }
+            if let court {
+                let left = court.nearCorner(-1), right = court.nearCorner(1)
+                pendingCorners = (atan2(left.y, left.x), atan2(right.y, right.x))
+                pendingCalibration = court
+                pitchRevealStart = ProcessInfo.processInfo.systemUptime
+                calibrationStep = .review
+                calibrationMessage = "Check that the drawn lines match the court, then confirm."
+                appendLog(String(format: "Calibration proposed (court from the near corners): length %.1f, width %.1f (in camera heights), camera %.1f m high.",
+                                 2 * court.halfLength * 14 / 12.425, 2 * court.halfWidth, 12.425 / max(1e-6, court.halfLength)))
+                refreshPitchLines()
+                return
+            }
+            appendLog("Court from the corners refused (corner taps above the horizon or inconsistent); using the hoops.")
+        }
         guard hoops.count == 2,
               let pitch = PitchCalibration.fromGoals(hoops[0], hoops[1], preferBehindGoal: halfMode) else {
             calibrationRays = []
@@ -1677,7 +1727,7 @@ extension DockKitModel {
         nearlyEmptyPitchWindows = 0
         pitchNotice = nil
         recordingWriter?.append("pitchCalibration", at: ProcessInfo.processInfo.systemUptime, value: pitch)
-        appendLog("Calibration accepted: players off the pitch ignored, no pan beyond the goals.")
+        appendLog(session?.isBasketball == true ? "Calibration accepted: people off the court ignored, no pan beyond the hoops." : "Calibration accepted: players off the pitch ignored, no pan beyond the goals.")
         refreshPitchLines()
     }
 
@@ -1799,7 +1849,7 @@ extension DockKitModel {
             nearlyEmptyPitchWindows = total >= 60 && pitchFilterCounts.kept * 10 < total ? nearlyEmptyPitchWindows + 1 : 0
             if nearlyEmptyPitchWindows >= 2 {
                 pitchFilterSuspended = true
-                pitchNotice = "Pitch ignored: it removed nearly every player. Redo or clear it."
+                pitchNotice = session?.isBasketball == true ? "Court lines ignored: they removed nearly every player. Redo or clear them." : "Pitch ignored: it removed nearly every player. Redo or clear it."
                 appendLog("Pitch ignored: under 10 % of people kept for 10 s; filter suspended.")
             }
             pitchFilterCounts = (0, 0)

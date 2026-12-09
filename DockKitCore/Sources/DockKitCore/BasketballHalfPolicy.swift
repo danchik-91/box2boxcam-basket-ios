@@ -52,6 +52,15 @@ public struct BasketballHalfPolicy {
     public var rightCorner: Double?
     /// Part of the field of view kept beyond the corner.
     public var cornerMargin = 0.02
+    /// Players as a fallback when the ball is not seen (9 Dec 2026 court test: the ball was seen too
+    /// rarely to ever switch halves). At least `playersMinimum` players on the court, and this share of
+    /// them past the centre line (by `playersCrossFraction` of a half) for `playersDelay` seconds.
+    public var playersShare = 0.7
+    public var playersMinimum = 4
+    public var playersCrossFraction = 0.1
+    public var playersDelay = 1.0
+    /// The players rule only applies when no ball was seen for this long.
+    public var playersAfterBallLoss = 0.5
 
     public private(set) var half: Half?
     public private(set) var switching = false
@@ -60,12 +69,13 @@ public struct BasketballHalfPolicy {
     private var heldTarget: (value: Double, time: Double)?
     private var previousRate = 0.0
     private var previousTime: Double?
+    private var playersOtherSince: Double?
 
     public init() {}
 
     public mutating func reset() {
         half = nil; switching = false; lastBall = nil; ballVelocity = 0
-        heldTarget = nil; previousRate = 0; previousTime = nil
+        heldTarget = nil; previousRate = 0; previousTime = nil; playersOtherSince = nil
     }
 
     /// Fixed framing of a half: halfway between the centre line and the hoop when the half fits in
@@ -86,8 +96,9 @@ public struct BasketballHalfPolicy {
     ///   - fieldOfView: horizontal field of view of the image (rad).
     ///   - leftHoop, rightHoop: relative azimuths of the hoops (left positive, right negative).
     ///   - ball: relative azimuth of the ball and the time it was seen, when the ball is known.
+    ///   - players: relative azimuths of the players on the court in the latest analysis, if any.
     public mutating func update(camera: Double, fieldOfView: Double, leftHoop: Double, rightHoop: Double,
-                                ball: (azimuth: Double, time: Double)?, now: Double) -> Output {
+                                ball: (azimuth: Double, time: Double)?, players: [Double]? = nil, now: Double) -> Output {
         guard camera.isFinite, fieldOfView.isFinite, fieldOfView > 0, leftHoop.isFinite, rightHoop.isFinite,
               leftHoop > 0, rightHoop < 0, now.isFinite else {
             previousRate = 0; previousTime = now
@@ -133,6 +144,21 @@ public struct BasketballHalfPolicy {
                 ballVelocity = 0
             }
         }
+        // Players fallback: most of them on the other half for a while, and no ball seen lately.
+        if let players, half != nil, reason.isEmpty, current == half,
+           lastBall.map({ now - $0.time >= playersAfterBallLoss }) ?? true {
+            let valid = players.filter(\.isFinite)
+            let s = current.sign
+            let across = valid.filter { -s * $0 > playersCrossFraction * span(current.other) }.count
+            if valid.count >= playersMinimum, Double(across) >= playersShare * Double(valid.count) {
+                if let since = playersOtherSince {
+                    if now - since >= playersDelay {
+                        current = current.other; switching = true; reason = "Players moved to the other half"
+                        playersOtherSince = nil
+                    }
+                } else { playersOtherSince = now }
+            } else { playersOtherSince = nil }
+        } else if freshBall != nil || current != half { playersOtherSince = nil }
         if let previous = half, previous != current { heldTarget = nil }
         half = current
 

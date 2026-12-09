@@ -20,8 +20,12 @@ struct AdvancedSettingsView: View {
                     }
                     LabeledContent("Analyses per second", value: String(format: "%.0f", model.basketballAnalysisRate))
                     Slider(value: $model.basketballAnalysisRate, in: 10...30, step: 5)
+                    Picker("Lens", selection: $model.basketballUltraWide) {
+                        Text("Main (×1)").tag(false)
+                        Text("Ultra wide (×0.5)").tag(true)
+                    }
                 } header: { Text("Basketball") } footer: {
-                    Text("Fixed: the camera holds the half where play is and moves only when the ball heads to midcourt. Fewer analyses per second save battery but react later to fast passes.")
+                    Text("Fixed: the camera holds the half where play is and moves only when the ball heads to midcourt. Fewer analyses per second save battery but react later to fast passes. Main lens: sharper image; ultra wide: more of the court in view.")
                 }
                 Section("Camera") {
                     Picker("Detection model", selection: Binding(get: { model.camera.detectorProfile },

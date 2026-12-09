@@ -150,6 +150,45 @@ public struct PitchCalibration: Codable, Sendable {
         behindGoal = true
     }
 
+    /// Basketball court from the two baseline corners on the camera's side (on the floor) and the
+    /// two hoops. Hoops hang 3.05 m up, so their rays must not be cut with the floor (9 Dec 2026:
+    /// that put the drawn court far beyond the real one). The corners give the near sideline and the
+    /// scale (28 m between them); the court is 15 m wide; the hoops sit on the long axis 1.575 m
+    /// inside each baseline. The hoop taps only give the pan limits (azimuths) and the left/right order.
+    public init?(leftHoop: PitchVector3, rightHoop: PitchVector3, leftCorner: PitchVector3, rightCorner: PitchVector3) {
+        guard leftHoop.finite, rightHoop.finite,
+              var l = Self.ground(leftCorner), var r = Self.ground(rightCorner) else { return nil }
+        // Corners follow their hoop: swap them when the taps came in the other order.
+        func gap(_ a: Double, _ b: Double) -> Double { abs(PlayerPanLeash.wrapped(a - b)) }
+        if gap(atan2(l.y, l.x), leftHoop.azimuth) + gap(atan2(r.y, r.x), rightHoop.azimuth)
+            > gap(atan2(r.y, r.x), leftHoop.azimuth) + gap(atan2(l.y, l.x), rightHoop.azimuth) { swap(&l, &r) }
+        let axis = r - l
+        guard axis.length > 1e-3 else { return nil }
+        let k = axis.length / 28                    // ground units (camera heights) per metre
+        let along = axis.unit
+        var away = HybridVector(-along.y, along.x)
+        // Toward the far sideline: the side of the near sideline where the hoops are.
+        let hoopSide = PitchVector3(cos(leftHoop.azimuth) + cos(rightHoop.azimuth), sin(leftHoop.azimuth) + sin(rightHoop.azimuth), 0)
+        let nearMiddle = (l + r) * 0.5
+        let toHoops = HybridVector(hoopSide.x, hoopSide.y)
+        if (nearMiddle.dot(away) < -1e-6) || (abs(nearMiddle.dot(away)) <= 1e-6 && toHoops.dot(away) < 0) { away = away * -1 }
+        let middle = nearMiddle + away * (7.5 * k)
+        guard middle.finite else { return nil }
+        self.centerSpot = nil
+        self.leftGoal = middle - along * (12.425 * k); self.rightGoal = middle + along * (12.425 * k)
+        self.middle = middle; self.along = along; self.away = away
+        halfLength = 12.425 * k
+        halfWidth = 7.5 * k
+        centerError = 0
+        centerAzimuth = atan2(middle.y, middle.x)
+        leftAzimuth = leftHoop.azimuth
+        rightAzimuth = rightHoop.azimuth
+        behindGoal = false
+    }
+
+    /// Ground position of a near baseline corner (side −1 left, +1 right) of a court built from corners.
+    public func nearCorner(_ side: Double) -> HybridVector { groundPoint(along: side * (halfLength + 1.575 * halfLength / 12.425), across: -halfWidth) }
+
     /// Built from the two goals seen from behind one of them, not from a touchline.
     public let behindGoal: Bool
 

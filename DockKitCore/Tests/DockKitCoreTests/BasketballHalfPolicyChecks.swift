@@ -11,13 +11,13 @@ private struct Court {
     let left = 50 * degree, right = -50 * degree, fov = 60 * degree
 
     /// Runs the policy at 30 Hz and moves the camera with its output.
-    mutating func run(seconds: Double, ball: (_ time: Double, _ camera: Double) -> Double?) -> BasketballHalfPolicy.Output {
+    mutating func run(seconds: Double, players: [Double]? = nil, ball: (_ time: Double, _ camera: Double) -> Double?) -> BasketballHalfPolicy.Output {
         var output: BasketballHalfPolicy.Output!
         for _ in 0..<Int(seconds * 30) {
             time += 1.0 / 30
             let b = ball(time, camera)
             output = policy.update(camera: camera, fieldOfView: fov, leftHoop: left, rightHoop: right,
-                                   ball: b.map { ($0, time) }, now: time)
+                                   ball: b.map { ($0, time) }, players: players, now: time)
             camera += output.rate / 30
         }
         return output
@@ -90,4 +90,28 @@ func checkBasketballCornersAndContinuous() async throws {
     let out = court.run(seconds: 4) { _, _ in 10 * degree }
     try expectTrue(abs(court.camera - 10 * degree) < 2 * degree)
     try expectEqual(out.half, .left)
+}
+
+/// 9 Dec 2026 court test: the ball was rarely seen; the players' move to the other half switches.
+func checkBasketballPlayersFallback() async throws {
+    var court = Court()
+    _ = court.run(seconds: 2) { _, _ in 20 * degree }                 // ball found on the left half
+    try expectEqual(court.policy.half, .left)
+    let left = [30, 25, 20, 15, 10, -5].map { $0 * degree }
+    let right = [-30, -25, -20, -15, -10, 5].map { $0 * degree }
+    // Players still on the left: nothing changes.
+    _ = court.run(seconds: 3, players: left) { _, _ in nil }
+    try expectEqual(court.policy.half, .left)
+    // Most players on the right, briefly: no switch yet (under the 1 s delay after 0.5 s of ball loss).
+    _ = court.run(seconds: 0.6, players: right) { _, _ in nil }
+    try expectEqual(court.policy.half, .left)
+    let out = court.run(seconds: 3, players: right) { _, _ in nil }
+    try expectEqual(court.policy.half, .right)
+    try expectTrue(out.reason.contains("Players") || court.camera < 0)
+    // Too few players: no switch back.
+    _ = court.run(seconds: 3, players: [20 * degree, 25 * degree, 30 * degree]) { _, _ in nil }
+    try expectEqual(court.policy.half, .right)
+    // A visible ball on the right keeps the right half even if players drift left.
+    _ = court.run(seconds: 3, players: left) { _, _ in -25 * degree }
+    try expectEqual(court.policy.half, .right)
 }
