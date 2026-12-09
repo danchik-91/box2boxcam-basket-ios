@@ -115,3 +115,18 @@ func checkBasketballPlayersFallback() async throws {
     _ = court.run(seconds: 3, players: left) { _, _ in -25 * degree }
     try expectEqual(court.policy.half, .right)
 }
+
+/// 9 Dec 2026 court test: detections alternating between two objects on both halves flipped
+/// the half every frame. Jumps are not speeds, and a new half is held for a while.
+func checkBasketballFlickerHold() async throws {
+    var court = Court()
+    _ = court.run(seconds: 2) { _, _ in -30 * degree }               // play on the right half
+    try expectEqual(court.policy.half, .right)
+    var switches = 0, last = court.policy.half
+    for frame in 0..<90 {
+        let position = frame % 2 == 0 ? -30 * degree : 20 * degree      // a lamp on the left half every other frame
+        _ = court.run(seconds: 1.0 / 30) { _, _ in position }
+        if court.policy.half != last { switches += 1; last = court.policy.half }
+    }
+    try expectTrue(switches <= 2)
+}

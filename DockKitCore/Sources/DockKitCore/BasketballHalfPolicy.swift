@@ -61,6 +61,13 @@ public struct BasketballHalfPolicy {
     public var playersDelay = 1.0
     /// The players rule only applies when no ball was seen for this long.
     public var playersAfterBallLoss = 0.5
+    /// 9 Dec 2026 court test: two detections far apart (a spare ball, a lamp, the game ball) read as a
+    /// pass faster than any real one, and the half flipped back and forth within 0.1 s. Jumps faster
+    /// than this (rad/s) are not speeds, and a new half is held at least `minimumHalfHold` seconds.
+    public var maximumBallSpeed = 2.5
+    public var minimumHalfHold = 1.2
+    /// Consecutive detections past the centre line needed before the half changes.
+    public var crossConfirmations = 3
 
     public private(set) var half: Half?
     public private(set) var switching = false
@@ -70,12 +77,14 @@ public struct BasketballHalfPolicy {
     private var previousRate = 0.0
     private var previousTime: Double?
     private var playersOtherSince: Double?
+    private var lastSwitchTime: Double?
+    private var pastCount = 0
 
     public init() {}
 
     public mutating func reset() {
         half = nil; switching = false; lastBall = nil; ballVelocity = 0
-        heldTarget = nil; previousRate = 0; previousTime = nil; playersOtherSince = nil
+        heldTarget = nil; previousRate = 0; previousTime = nil; playersOtherSince = nil; lastSwitchTime = nil; pastCount = 0
     }
 
     /// Fixed framing of a half: halfway between the centre line and the hoop when the half fits in
@@ -114,8 +123,8 @@ public struct BasketballHalfPolicy {
         if let ball, ball.azimuth.isFinite, ball.time.isFinite, now >= ball.time, now - ball.time <= maximumBallAge {
             if let last = lastBall, ball.time > last.time {
                 let dt = ball.time - last.time
-                if dt < 0.5 {
-                    let measured = (ball.azimuth - last.azimuth) / dt
+                let measured = (ball.azimuth - last.azimuth) / dt
+                if dt < 0.5, abs(measured) <= maximumBallSpeed {
                     ballVelocity = 0.6 * ballVelocity + 0.4 * measured
                 } else { ballVelocity = 0 }
             }
@@ -123,19 +132,23 @@ public struct BasketballHalfPolicy {
             freshBall = ball.azimuth
         }
 
+        let mayChangeHalf = lastSwitchTime.map { now - $0 >= minimumHalfHold } ?? true
         if let b = freshBall {
             let s = current.sign
             let past = -s * b  // how far the ball is on the other side of the centre line
             let fastTowardOther = -s * ballVelocity > fastPassHalvesPerSecond * span(current.other)
+            pastCount = past > crossFraction * span(current.other) ? pastCount + 1 : 0
             if half == nil {
                 current = b >= 0 ? .left : .right
                 reason = "Ball found"
-            } else if past > crossFraction * span(current.other) {
+            } else if !mayChangeHalf {
+                // Just switched: hold the new half.
+            } else if pastCount >= crossConfirmations {
                 current = current.other; switching = true; reason = "Ball crossed midcourt"
             } else if fastTowardOther, s * b < 0.6 * span(current) {
                 current = current.other; switching = true; reason = "Fast pass to the other half"
             }
-        } else if let last = lastBall, half != nil, now - last.time <= 1.0 {
+        } else if let last = lastBall, half != nil, mayChangeHalf, now - last.time <= 1.0 {
             // Ball lost while moving fast toward the other half: it left the image on that side.
             let s = current.sign
             let leftTowardMiddle = s * (last.azimuth - camera) < -edgeFraction * fieldOfView * 0.8
@@ -145,7 +158,7 @@ public struct BasketballHalfPolicy {
             }
         }
         // Players fallback: most of them on the other half for a while, and no ball seen lately.
-        if let players, half != nil, reason.isEmpty, current == half,
+        if let players, half != nil, reason.isEmpty, current == half, mayChangeHalf,
            lastBall.map({ now - $0.time >= playersAfterBallLoss }) ?? true {
             let valid = players.filter(\.isFinite)
             let s = current.sign
@@ -159,7 +172,7 @@ public struct BasketballHalfPolicy {
                 } else { playersOtherSince = now }
             } else { playersOtherSince = nil }
         } else if freshBall != nil || current != half { playersOtherSince = nil }
-        if let previous = half, previous != current { heldTarget = nil }
+        if let previous = half, previous != current { heldTarget = nil; lastSwitchTime = now; pastCount = 0 }
         half = current
 
         let s = current.sign

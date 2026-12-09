@@ -36,6 +36,7 @@ struct CheckRunner {
             ("basketball: fixed view of the active half", checkBasketballFixedHalf),
             ("basketball: follow toward midcourt, then the other half", checkBasketballFollowAndCross),
             ("basketball: players moving to the other half switch when the ball is unseen", checkBasketballPlayersFallback),
+            ("basketball: flickering detections on both halves do not flip the half", checkBasketballFlickerHold),
             ("basketball: fast pass jumps to the other half", checkBasketballFastPass),
             ("basketball: invalid court does not move", checkBasketballInvalidCourt),
             ("basketball: corners frame each half, continuous mode follows", checkBasketballCornersAndContinuous),
