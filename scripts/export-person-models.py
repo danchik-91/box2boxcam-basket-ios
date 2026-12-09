@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # (Core ML resource name, stock checkpoint, input size, NMS in the model, confidence threshold)
 MODELS = [
-    ("PitchLensPeople", "yolo26s.pt", 960, True, 0.25),
+    ("PitchLensPeople", "yolo26s.pt", 960, True, 0.10),  # people are filtered at 0.25 in the app; 0.10 keeps faint sports balls
     ("PitchLensPose", "yolo26s-pose.pt", 384, False, 0.10),
 ]
 
