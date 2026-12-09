@@ -1930,10 +1930,13 @@ extension DockKitModel {
         guard let pitch = pitchCalibration, !pitchFilterSuspended, var snapshot,
               let pose = cameraPose(at: snapshot.timestamp) else { return snapshot }
         let before = snapshot.people.count
+        let basketball = session?.isBasketball == true
         snapshot.people = snapshot.people.filter { person in
             let ankles = person.joints.count == 17 ? [person.joints[15], person.joints[16]].filter { $0.confidence >= 0.4 && $0.point.finite } : []
             let foot = ankles.isEmpty ? person.foot : ankles.map(\.point).reduce(.zero, +) / Double(ankles.count)
-            return pitch.containsFoot(pose.ray(foot))
+            // Basketball: hoops are 1.575 m inside the baseline, so the length margin covers the baseline
+            // (14 m) plus about 0.9 m; about 0.75 m beyond each sideline. Bench players are left out.
+            return basketball ? pitch.containsFoot(pose.ray(foot), lengthMargin: 0.2, widthMargin: 0.1) : pitch.containsFoot(pose.ray(foot))
         }
         pitchFilterCounts.kept += snapshot.people.count
         pitchFilterCounts.removed += before - snapshot.people.count
