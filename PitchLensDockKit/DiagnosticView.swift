@@ -48,6 +48,8 @@ struct AdvancedSettingsView: View {
                     Text(model.camera.detectorProfile.description).font(.caption)
                     Toggle("Local window around the ball", isOn: $model.useLocalSearchWindow)
                     Text("Experimental, not validated on iPhone. Analyses 960 × 960 native pixels around the tracked ball; the whole image one analysis in 5 and after 2 local analyses without a ball.").font(.caption)
+                    Toggle("Gimbal stick pauses tracking", isOn: $model.stickPausesTracking)
+                    Text("Experimental. A turn of the stand well beyond what the app asked for (the stick) pauses tracking and leaves the motors to the stick; tap Track to resume from there.").font(.caption)
                     Toggle("Ignore still objects", isOn: $model.ignoreStaticCandidates)
                     Text("Experimental, not validated on iPhone. Ignores a detection that stays more than 0.5 s at the same place in the scene (floodlight, marking, ball or bag at the edge), taking camera motion into account. A ball stopped for a set piece is ignored until it moves.").font(.caption)
                     Toggle("Short exposure", isOn: $model.useShortExposure)

@@ -317,6 +317,12 @@ final class DockKitModel: ObservableObject {
     private var releaseTicks = 0
     private var lastTriggerResumeAt = -Double.infinity
     private var lastDriftLog = -Double.infinity
+    /// Experimental (Danil, 9 Dec 2026): a stand turn well beyond the app's commands is taken as the
+    /// gimbal stick; tracking pauses and the motors are left alone until the user taps Track again.
+    @Published var stickPausesTracking = UserDefaults.standard.object(forKey: "pitchlens.stickPausesTracking") as? Bool ?? true {
+        didSet { Self.save(stickPausesTracking, "stickPausesTracking") }
+    }
+    private var stickPaused = false
     private let journal = JournalFile()
     private var triggerWatchEnabled = true
     /// Consecutive automatic retries after DockKit errors; reset once following runs again.
@@ -553,6 +559,7 @@ final class DockKitModel: ObservableObject {
     }
 
     func startFollowing() {
+        stickPaused = false
         guard canFollow else {
             followMessage = followStartBlocker ?? "Tracking already on"
             appendLog("Tracking not started: \(followMessage)")
@@ -1519,6 +1526,11 @@ final class DockKitModel: ObservableObject {
                 lastDriftLog = now
                 appendLog(String(format: "Motor gap: %.1f° travelled for %.1f° commanded in 0.6 s.",
                                  travel * 180 / .pi, commanded * 180 / .pi))
+                if stickPausesTracking {
+                    stop(message: "Gimbal stick: tracking paused. Aim, then tap Track to resume.")
+                    stickPaused = true
+                    appendLog("Gimbal stick detected: tracking paused, motors released until Track.")
+                }
             }
         }
         // After an error the Osmo often re-announces itself (« Docked ») and refuses commands
@@ -1538,7 +1550,7 @@ final class DockKitModel: ObservableObject {
             lastIdleRetry = now
             controller.prepareManualControl()
         }
-        if motorStatus == .ready, !isFollowing, now - lastKeepAlive >= 1, controller.keepAlive() {
+        if motorStatus == .ready, !isFollowing, !stickPaused, now - lastKeepAlive >= 1, controller.keepAlive() {
             lastKeepAlive = now
         }
         if let requested = resumeRequestedAt {
