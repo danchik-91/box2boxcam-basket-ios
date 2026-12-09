@@ -13,6 +13,7 @@
 		A0000000000000000000001A = {isa = PBXBuildFile; fileRef = B0000000000000000000001A; };
 		A0000000000000000000001B = {isa = PBXBuildFile; fileRef = B0000000000000000000001B; };
 		A0000000000000000000001F = {isa = PBXBuildFile; fileRef = B0000000000000000000001F; };
+		A0000000000000000000BB02 = {isa = PBXBuildFile; fileRef = B0000000000000000000BB02; };
 		A0000000000000000000001D = {isa = PBXBuildFile; fileRef = B0000000000000000000001D; };
 		A0000000000000000000001E = {isa = PBXBuildFile; fileRef = B0000000000000000000001E; };
 		A00000000000000000000020 = {isa = PBXBuildFile; fileRef = B00000000000000000000020; };
@@ -54,6 +55,7 @@
 		B0000000000000000000001A = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = Models/PitchLensPeople.mlpackage; sourceTree = "<group>"; };
 		B0000000000000000000001B = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = Models/PitchLensPose.mlpackage; sourceTree = "<group>"; };
 		B0000000000000000000001F = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = Models/PitchLensBallSmallV006.mlpackage; sourceTree = "<group>"; };
+		B0000000000000000000BB02 = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = Models/PitchLensBasketball.mlpackage; sourceTree = "<group>"; };
 		B0000000000000000000001D = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/DockKitCore/BallSearchWindow.swift; sourceTree = "<group>"; };
 		B0000000000000000000001E = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/DockKitCore/StaticCandidateFilter.swift; sourceTree = "<group>"; };
 		B00000000000000000000020 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/DockKitCore/AngleLimits.swift; sourceTree = "<group>"; };
@@ -119,6 +121,7 @@
 				B0000000000000000000001A,
 				B0000000000000000000001B,
 				B0000000000000000000001F,
+				B0000000000000000000BB02,
 				B0000000000000000000000B /* BallDetector.swift */,
 				B00000000000000000000014 /* LiveDiagnostic.swift */,
 				B00000000000000000000015 /* MatchRecording.swift */,
@@ -254,6 +257,7 @@
 				A0000000000000000000001A,
 				A0000000000000000000001B,
 				A0000000000000000000001F,
+				A0000000000000000000BB02,
 				A0000000000000000000000D /* Sources/DockKitCore/FrameGeometry.swift in Sources */,
 				A0000000000000000000000C /* Sources/DockKitCore/BallFollowPolicy.swift in Sources */,
 				A00000000000000000000011 /* Sources/DockKitCore/BallMotionHistory.swift in Sources */,

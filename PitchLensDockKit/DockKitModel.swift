@@ -1094,7 +1094,7 @@ final class DockKitModel: ObservableObject {
         endSession(restoreLens: false)
         session = setup
         applyAnalysisRate()
-        if setup.isBasketball { camera.setDetectorProfile(.generalCOCO); appendLog("Basketball: general sports ball detector.") }
+        if setup.isBasketball { camera.setDetectorProfile(.basketball); appendLog("Basketball: HoopCam basketball ball detector.") }
         basketballPolicy.halfLock = basketballHalfLock
         let ultraWide = setup.isBasketball ? basketballUltraWide : setup.prefersUltraWide
         Task { await camera.setUltraWide(ultraWide) }

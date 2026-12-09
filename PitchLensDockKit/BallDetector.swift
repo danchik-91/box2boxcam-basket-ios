@@ -7,16 +7,33 @@ enum BallDetectorProfile: String, CaseIterable, Identifiable, Sendable {
     // The open box2boxcam ball model v1.0 (YOLO26s, 960 px), downloaded by scripts/fetch-models.sh.
     case smallV006
     // Stock COCO YOLO26s (the people model): its « sports ball » class also finds basketballs.
-    // Used by basketball sessions until a basketball-trained model exists.
     case generalCOCO
+    // HoopCam basketball model (YOLO26s, 960 px, classes ball and hoop), trained on public basketball
+    // sets and Danil's gym footage (Dec 2026). Used by basketball sessions.
+    case basketball
     var id: String { rawValue }
-    var title: String { self == .smallV006 ? "box2boxcam ball v1.0 (football)" : "General sports ball (COCO)" }
-    var resource: String { self == .smallV006 ? "PitchLensBallSmallV006" : "PitchLensPeople" }
-    var label: String { "sports ball" }
+    var title: String {
+        switch self {
+        case .smallV006: "box2boxcam ball v1.0 (football)"
+        case .generalCOCO: "General sports ball (COCO)"
+        case .basketball: "HoopCam basketball v1"
+        }
+    }
+    var resource: String {
+        switch self {
+        case .smallV006: "PitchLensBallSmallV006"
+        case .generalCOCO: "PitchLensPeople"
+        case .basketball: "PitchLensBasketball"
+        }
+    }
+    var label: String { self == .basketball ? "ball" : "sports ball" }
     var floor: Double { 0.10 }
     var description: String {
-        self == .smallV006 ? "YOLO26 Small · 960 px · open model from Hugging Face, trained on football."
-                           : "Stock YOLO26 Small · 960 px · COCO « sports ball » class; any ball, not trained on basketball."
+        switch self {
+        case .smallV006: "YOLO26 Small · 960 px · open model from Hugging Face, trained on football."
+        case .generalCOCO: "Stock YOLO26 Small · 960 px · COCO « sports ball » class; any ball, not trained on basketball."
+        case .basketball: "YOLO26 Small · 960 px · trained on basketball (public sets and gym footage)."
+        }
     }
 }
 
