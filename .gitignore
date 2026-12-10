@@ -9,3 +9,4 @@ __pycache__/
 PitchLensDockKit/Models/
 *.mlpackage/
 *.pt
+!models/hoopcam-basketball-v1.pt
