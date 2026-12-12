@@ -32,6 +32,13 @@ public struct BasketballHalfPolicy {
     public var acceleration = 4.0
     /// No motion below this error (rad).
     public var deadZone = 1.5 * Double.pi / 180
+    /// 12 Dec 2026 court test: in set offense the ball at the top of the key or on the wing (30–40 %
+    /// of a half from the centre line) was already near the image edge, so the camera panned out and
+    /// back 42 times a minute. It now follows only a ball within `followZone` of a half from the centre
+    /// line (beyond the arc, bringing the ball up), and goes back to the fixed view once the ball is
+    /// deeper than `releaseZone` again.
+    public var followZone = 0.22
+    public var releaseZone = 0.35
     /// The ball is kept at least this fraction of the horizontal field of view from the centre of the
     /// image on the midcourt side (0.5 would be the edge of the image).
     /// 12 Dec 2026 court test: at 0.32 a dribble across the centre line left the image before it
@@ -93,13 +100,14 @@ public struct BasketballHalfPolicy {
     private var emptySince: Double?
     private var sawPlayersOnHalf = false
     private var leavingTowardOther = false
+    private var followingTowardMiddle = false
 
     public init() {}
 
     public mutating func reset() {
         half = nil; switching = false; lastBall = nil; ballVelocity = 0
         heldTarget = nil; previousRate = 0; previousTime = nil; playersOtherSince = nil; lastSwitchTime = nil; pastCount = 0
-        emptySince = nil; sawPlayersOnHalf = false; leavingTowardOther = false
+        emptySince = nil; sawPlayersOnHalf = false; leavingTowardOther = false; followingTowardMiddle = false
     }
 
     /// Fixed framing of a half: halfway between the centre line and the hoop when the half fits in
@@ -219,6 +227,7 @@ public struct BasketballHalfPolicy {
         if let previous = half, previous != current {
             heldTarget = nil; lastSwitchTime = now; pastCount = 0
             emptySince = nil; sawPlayersOnHalf = false; leavingTowardOther = false; playersOtherSince = nil
+            followingTowardMiddle = false
         }
         half = current
 
@@ -236,7 +245,10 @@ public struct BasketballHalfPolicy {
         } else if let b = freshBall {
             // Keep the ball inside the image on the midcourt side; never further than the preset.
             let candidate = b + s * edgeFraction * fieldOfView
-            if s * candidate < s * preset {
+            let depth = s * b / max(1e-6, span(current))  // 0 at the centre line, 1 at the hoop
+            if followingTowardMiddle { followingTowardMiddle = depth < releaseZone }
+            else { followingTowardMiddle = depth < followZone }
+            if followingTowardMiddle, s * candidate < s * preset {
                 target = candidate
                 if reason.isEmpty { reason = "Following the ball toward midcourt" }
             } else if reason.isEmpty { reason = "Half court: fixed view" }

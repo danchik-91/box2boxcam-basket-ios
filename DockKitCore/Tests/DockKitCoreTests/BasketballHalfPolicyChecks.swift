@@ -186,3 +186,20 @@ func checkWorldStaticBallFilter() async throws {
     for _ in 0..<160 { t += 1.0 / 30; _ = filter.filter([], now: t) { _ in true } }
     try expectEqual(filter.stillSpotCount, 0)
 }
+
+/// 12 Dec 2026 court test: set offense around the arc (30–45 % of a half from the centre line,
+/// near the image edge) must not move the camera.
+func checkBasketballSetOffenseStill() async throws {
+    var court = Court()
+    court.policy.leftCorner = 70 * degree; court.policy.rightCorner = -70 * degree  // fixed view at 41°
+    _ = court.run(seconds: 4) { _, _ in 35 * degree }
+    let settled = court.camera
+    var moved = 0.0, last = court.camera
+    for _ in 0..<300 {
+        // Ball moved around the arc, 16–24° (32–48 % of the half from the centre line).
+        _ = court.run(seconds: 1.0 / 30) { t, _ in (20 + 4 * sin(t * 2)) * degree }
+        moved += abs(court.camera - last); last = court.camera
+    }
+    try expectTrue(moved < 1 * degree)
+    try expectTrue(abs(court.camera - settled) < 1 * degree)
+}
