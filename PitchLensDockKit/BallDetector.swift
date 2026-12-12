@@ -44,6 +44,7 @@ struct BallDetectionFrame: Sendable {
     var hybridReferenceID: UUID? = nil
     var searchWindow: BallSearchWindow? = nil // Set only while the local window setting is on.
     var staticDropped: Int? = nil // Set only while the static candidate filter is on.
+    var hoops: [BallCandidate] = [] // Basketball model only: hoop detections (same box convention).
     let generation: UUID
     let box: CGRect? // Normalized, top-left origin, upright image matching the preview.
     let confidence: Double
@@ -315,6 +316,17 @@ final class BallDetector: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                     candidateCount: candidates.count, otherObjects: otherObjects, error: nil, captureTelemetry: telemetry)
                 if localWindowEnabled { frame.searchWindow = window }
                 frame.staticDropped = staticDropped
+                if profile == .basketball {
+                    frame.hoops = observations.compactMap { observation -> BallCandidate? in
+                        guard let label = observation.labels.first, label.identifier == "hoop" else { return nil }
+                        let confidence = Double(observation.confidence * label.confidence)
+                        let b = fullImageBox(observation)
+                        let box = CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
+                            .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+                        guard confidence > 0, !box.isNull, box.width > 0, box.height > 0 else { return nil }
+                        return BallCandidate(x: box.midX, y: box.midY, width: box.width, height: box.height, confidence: confidence)
+                    }
+                }
                 if hybridEnabled {
                     frame.hybridPeople = peopleProcessor.latest(reference: cameraMotion.referenceID)
                     frame.hybridCameraCenter = cameraMotion.center

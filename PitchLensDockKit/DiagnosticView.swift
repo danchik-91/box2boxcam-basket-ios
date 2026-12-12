@@ -24,8 +24,11 @@ struct AdvancedSettingsView: View {
                         Text("Main (×1)").tag(false)
                         Text("Ultra wide (×0.5)").tag(true)
                     }
+                    Picker("Hoop marking", selection: $model.hoopMarking) {
+                        ForEach(DockKitModel.HoopMarking.allCases) { Text($0.title).tag($0) }
+                    }
                 } header: { Text("Basketball") } footer: {
-                    Text("Fixed: the camera holds the half where play is and moves only when the ball heads to midcourt. Fewer analyses per second save battery but react later to fast passes. Main lens: sharper image; ultra wide: more of the court in view.")
+                    Text("Fixed: the camera holds the half where play is and moves only when the ball heads to midcourt. Fewer analyses per second save battery but react later to fast passes. Main lens: sharper image; ultra wide: more of the court in view. Hoop marking: the model finds each hoop during the court setup; automatic marks it at once, confirm waits for OK.")
                 }
                 Section("Camera") {
                     Picker("Detection model", selection: Binding(get: { model.camera.detectorProfile },

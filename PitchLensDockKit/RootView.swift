@@ -19,6 +19,8 @@ final class AppStatus: ObservableObject {
     @Published private(set) var calibrationMessage = ""
     @Published private(set) var calibrated = false
     @Published private(set) var pitchNotice: String?
+    @Published private(set) var hoopProposed = false
+    @Published private(set) var autoHoop = false
     private var subscriptions = Set<AnyCancellable>()
 
     init(model: DockKitModel) {
@@ -35,6 +37,8 @@ final class AppStatus: ObservableObject {
         model.$calibrationMessage.removeDuplicates().assign(to: &$calibrationMessage)
         model.$pitchCalibration.map { $0 != nil }.removeDuplicates().assign(to: &$calibrated)
         model.$pitchNotice.removeDuplicates().assign(to: &$pitchNotice)
+        model.$proposedHoop.map { $0 != nil }.removeDuplicates().assign(to: &$hoopProposed)
+        model.$hoopMarking.map { $0 != .manual }.removeDuplicates().assign(to: &$autoHoop)
         model.$isFollowing.combineLatest(model.$recordingState)
             .map { following, state in following || state != .idle }
             .removeDuplicates()

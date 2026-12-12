@@ -22,8 +22,12 @@ struct RecordingScreen: View {
                 LivePreviewLayer(model: model, diagnosticTop: landscape ? 74 : 132)
                     // Basketball calibration: swipe the image to turn the gimbal (the image follows the finger).
                     .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
-                        guard basketball, calibrating, geometry.size.width > 0 else { return }
-                        model.nudgeCamera(byImageFraction: Double(value.translation.width / geometry.size.width))
+                        guard basketball, calibrating, geometry.size.width > 0, geometry.size.height > 0 else { return }
+                        // The dominant direction only, so a sideways swipe does not tilt.
+                        let dx = Double(value.translation.width / geometry.size.width)
+                        let dy = Double(value.translation.height / geometry.size.height)
+                        if abs(dx) >= abs(dy) { model.nudgeCamera(byImageFraction: dx) }
+                        else { model.nudgeCamera(byImageFraction: 0, vertical: dy) }
                     })
                 if basketball && status.calibrationStep == .centerLine {
                     // Guide to line up with the court's centre line.
@@ -76,7 +80,16 @@ struct RecordingScreen: View {
                 }
                 summaryCapsule
             }
-            if calibrating { calibrationCard.padding(.top, landscape ? 8 : 12) }
+            if calibrating {
+                // Basketball (Danil, 12 Dec 2026): the card hid the hoop. It is 1.5× smaller and sits in
+                // the corner away from the side being marked.
+                HStack(spacing: 0) {
+                    if cardOnRight { Spacer(minLength: 0) }
+                    calibrationCard
+                    if !cardOnRight { Spacer(minLength: 0) }
+                }
+                .padding(.top, landscape ? 8 : 12)
+            }
             if !calibrating, let text = notice ?? status.pitchNotice ?? (recording ? nil : status.recordingMessage.nilIfEmpty) {
                 Text(text).font(PL.font(13, .light)).foregroundStyle(PL.paper)
                     .padding(.horizontal, 12).padding(.vertical, 6)
@@ -214,18 +227,25 @@ struct RecordingScreen: View {
 
     // MARK: Calibration
 
+    /// Marking the left side: the card goes to the right corner, and the other way round.
+    private var cardOnRight: Bool {
+        basketball && (status.calibrationStep == .leftGoal || status.calibrationStep == .leftCorner)
+    }
+
     private var calibrationCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(status.calibrationStep.instruction(behindGoal: behindGoal, basketball: basketball)).plDisplay(20, .extraBold, tracking: -0.01)
+        let compact = basketball
+        return VStack(alignment: .leading, spacing: compact ? 4 : 6) {
+            Text(status.calibrationStep.instruction(behindGoal: behindGoal, basketball: basketball, autoHoop: status.autoHoop))
+                .plDisplay(compact ? 14 : 20, .extraBold, tracking: -0.01)
             if !status.calibrationMessage.isEmpty {
-                Text(status.calibrationMessage).font(PL.font(13, .light)).fixedSize(horizontal: false, vertical: true)
+                Text(status.calibrationMessage).font(PL.font(compact ? 10 : 13, .light)).fixedSize(horizontal: false, vertical: true)
             }
         }
         .foregroundStyle(PL.paper)
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .frame(maxWidth: 460, alignment: .leading)
-        .background(PL.ground.opacity(0.85), in: RoundedRectangle(cornerRadius: 22))
-        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(PL.neon, lineWidth: 2))
+        .padding(.horizontal, compact ? 11 : 16).padding(.vertical, compact ? 8 : 12)
+        .frame(maxWidth: compact ? 300 : 460, alignment: .leading)
+        .background(PL.ground.opacity(0.85), in: RoundedRectangle(cornerRadius: compact ? 15 : 22))
+        .overlay(RoundedRectangle(cornerRadius: compact ? 15 : 22).strokeBorder(PL.neon, lineWidth: compact ? 1.5 : 2))
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
     }
@@ -240,6 +260,8 @@ struct RecordingScreen: View {
             pillButton("Start again", filled: false) { model.beginCalibration() }
         } else if basketball && status.calibrationStep == .centerLine {
             pillButton("Next", filled: true) { model.confirmCenterLine() }
+        } else if basketball && status.hoopProposed {
+            pillButton("OK", filled: true) { model.acceptProposedHoop() }
         } else if status.connected && !basketball {
             HStack(spacing: 6) {
                 arrow("arrow.left", .left, "Turn left")

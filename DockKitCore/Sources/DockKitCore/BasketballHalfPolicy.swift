@@ -34,7 +34,9 @@ public struct BasketballHalfPolicy {
     public var deadZone = 1.5 * Double.pi / 180
     /// The ball is kept at least this fraction of the horizontal field of view from the centre of the
     /// image on the midcourt side (0.5 would be the edge of the image).
-    public var edgeFraction = 0.32
+    /// 12 Dec 2026 court test: at 0.32 a dribble across the centre line left the image before it
+    /// could be confirmed (6:45); the ball now stays further inside.
+    public var edgeFraction = 0.27
     /// Part of the field of view kept beyond the hoop when the half does not fit the image.
     public var hoopMargin = 0.08
     /// The ball must be this fraction of a half past the centre line before the half changes.
@@ -67,7 +69,16 @@ public struct BasketballHalfPolicy {
     public var maximumBallSpeed = 2.5
     public var minimumHalfHold = 1.2
     /// Consecutive detections past the centre line needed before the half changes.
-    public var crossConfirmations = 3
+    public var crossConfirmations = 2
+    /// Empty half (12 Dec 2026, 6:45: everyone on the other half, no ball in view, the camera held
+    /// the empty half for 25 s). Players were seen on the active half since the last switch, now
+    /// fewer than `emptyHalfPlayers` there for `emptyHalfDelay`, and no ball for `emptyHalfAfterBallLoss`.
+    public var emptyHalfPlayers = 2
+    public var emptyHalfDelay = 1.5
+    public var emptyHalfAfterBallLoss = 1.0
+    /// A ball that reappears this far (rad) back inside the active half, after a gap, right after it
+    /// was leaving the image toward the other half, is another object: the ball left the image.
+    public var reappearJump = 10 * Double.pi / 180
 
     public private(set) var half: Half?
     public private(set) var switching = false
@@ -79,12 +90,16 @@ public struct BasketballHalfPolicy {
     private var playersOtherSince: Double?
     private var lastSwitchTime: Double?
     private var pastCount = 0
+    private var emptySince: Double?
+    private var sawPlayersOnHalf = false
+    private var leavingTowardOther = false
 
     public init() {}
 
     public mutating func reset() {
         half = nil; switching = false; lastBall = nil; ballVelocity = 0
         heldTarget = nil; previousRate = 0; previousTime = nil; playersOtherSince = nil; lastSwitchTime = nil; pastCount = 0
+        emptySince = nil; sawPlayersOnHalf = false; leavingTowardOther = false
     }
 
     /// Fixed framing of a half: halfway between the centre line and the hoop when the half fits in
@@ -120,8 +135,12 @@ public struct BasketballHalfPolicy {
 
         // Fresh ball: speed along the court and the half it is in.
         var freshBall: Double?
+        var reappearedBehind = false
         if let ball, ball.azimuth.isFinite, ball.time.isFinite, now >= ball.time, now - ball.time <= maximumBallAge {
             if let last = lastBall, ball.time > last.time {
+                let s = current.sign
+                if leavingTowardOther, ball.time - last.time >= 0.25, ball.time - last.time <= 1.0,
+                   s * (ball.azimuth - last.azimuth) > reappearJump { reappearedBehind = true }
                 let dt = ball.time - last.time
                 let measured = (ball.azimuth - last.azimuth) / dt
                 if dt < 0.5, abs(measured) <= maximumBallSpeed {
@@ -143,6 +162,9 @@ public struct BasketballHalfPolicy {
                 reason = "Ball found"
             } else if !mayChangeHalf {
                 // Just switched: hold the new half.
+            } else if reappearedBehind {
+                current = current.other; switching = true; reason = "Ball left the image toward the other half"
+                ballVelocity = 0
             } else if pastCount >= crossConfirmations {
                 current = current.other; switching = true; reason = "Ball crossed midcourt"
             } else if fastTowardOther, s * b < 0.6 * span(current) {
@@ -156,6 +178,14 @@ public struct BasketballHalfPolicy {
                 current = current.other; switching = true; reason = "Ball left the image toward the other half"
                 ballVelocity = 0
             }
+        }
+        // Was the ball last seen leaving the image toward the other half?
+        if let b = freshBall {
+            let s = current.sign
+            // At the midcourt edge of the image, and moving toward the other half or at the centre line
+            // already (6:44: a slow dribble, the ball last seen at 1° from the line).
+            leavingTowardOther = s * (b - camera) < -edgeFraction * fieldOfView * 0.8
+                && (-s * ballVelocity > 0.1 || s * b < 0.1 * span(current))
         }
         // Players fallback: most of them on the other half for a while, and no ball seen lately.
         if let players, half != nil, reason.isEmpty, current == half, mayChangeHalf,
@@ -172,7 +202,24 @@ public struct BasketballHalfPolicy {
                 } else { playersOtherSince = now }
             } else { playersOtherSince = nil }
         } else if freshBall != nil || current != half { playersOtherSince = nil }
-        if let previous = half, previous != current { heldTarget = nil; lastSwitchTime = now; pastCount = 0 }
+        // Empty half: the play left the half (players seen here since the last switch, now gone) and
+        // no ball in view. Not after a switch onto an empty half (time-out), so it cannot ping-pong.
+        if let players, half != nil, reason.isEmpty, current == half {
+            let s = current.sign
+            let here = players.filter { $0.isFinite && s * $0 > 0 }.count
+            if here >= emptyHalfPlayers { sawPlayersOnHalf = true; emptySince = nil }
+            else if sawPlayersOnHalf, mayChangeHalf, lastBall.map({ now - $0.time >= emptyHalfAfterBallLoss }) ?? true {
+                if let since = emptySince {
+                    if now - since >= emptyHalfDelay {
+                        current = current.other; switching = true; reason = "Active half empty: play is on the other half"
+                    }
+                } else { emptySince = now }
+            } else { emptySince = nil }
+        }
+        if let previous = half, previous != current {
+            heldTarget = nil; lastSwitchTime = now; pastCount = 0
+            emptySince = nil; sawPlayersOnHalf = false; leavingTowardOther = false; playersOtherSince = nil
+        }
         half = current
 
         let s = current.sign

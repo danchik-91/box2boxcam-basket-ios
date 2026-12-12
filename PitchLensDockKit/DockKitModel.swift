@@ -51,7 +51,19 @@ final class DockKitModel: ObservableObject {
     enum CalibrationStep: Equatable {
         case idle, centerLine, leftGoal, leftCorner, rightGoal, rightCorner, review
         /// Behind a goal (« une moitié ») the marks are the camera's own goal, then the far one.
-        func instruction(behindGoal: Bool, basketball: Bool = false) -> String {
+        func instruction(behindGoal: Bool, basketball: Bool = false, autoHoop: Bool = false) -> String {
+            if basketball && autoHoop {
+                // Hoops found by the model: three steps for the user (centre line, two corners).
+                switch self {
+                case .idle: return ""
+                case .centerLine: return "1/3 — Line up the guide with the centre line"
+                case .leftGoal: return "Finding the left hoop…"
+                case .leftCorner: return "2/3 — Tap the left court corner nearest to you"
+                case .rightGoal: return "Finding the right hoop…"
+                case .rightCorner: return "3/3 — Tap the right court corner nearest to you"
+                case .review: return "Do the court lines fit?"
+                }
+            }
             if basketball {
                 switch self {
                 case .idle: return ""
@@ -291,6 +303,27 @@ final class DockKitModel: ObservableObject {
     /// through the football mixer, the ball weight stayed at 0 % and the half never changed).
     private var basketballBall: (point: HybridVector, confidence: Double, time: Double)?
     private var basketballPlayers: (feet: [HybridVector], time: Double)?
+    private var basketballStillBalls = WorldStaticBallFilter()
+    /// Basketball calibration (Danil, 12 Dec 2026): the model finds the hoop. Automatic marks it at
+    /// once, confirm shows it for an OK (or a tap elsewhere), manual waits for the tap as before.
+    enum HoopMarking: String, CaseIterable, Identifiable {
+        case automatic, confirm, manual
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .automatic: "Automatic"
+            case .confirm: "Automatic, confirm"
+            case .manual: "Manual tap"
+            }
+        }
+    }
+    @Published var hoopMarking = HoopMarking(rawValue: UserDefaults.standard.string(forKey: "pitchlens.hoopMarking") ?? "") ?? .confirm {
+        didSet { Self.save(hoopMarking.rawValue, "hoopMarking") }
+    }
+    /// Hoop found by the model, waiting for OK (world direction, so it stays put on the image).
+    @Published private(set) var proposedHoop: PitchVector3?
+    private var hoopSearchTask: Task<Void, Never>?
+    private var latestHoops: (hoops: [BallCandidate], time: Double)?
     static let basketballBallFloor = 0.15
     private var lastBasketballLog = -Double.infinity
     private var lastBasketballReason = ""
@@ -573,7 +606,7 @@ final class DockKitModel: ObservableObject {
         isFollowing = true
         logRecordingConfiguration()
         policy.reset()
-        basketballPolicy.reset(); basketballBall = nil; basketballPlayers = nil
+        basketballPolicy.reset(); basketballBall = nil; basketballPlayers = nil; basketballStillBalls.reset()
         panLeash.reset()
         appendLog(useHybrid ? "Hybrid tracking started: steady ball, players handover and orientations." : "Ball tracking started: aim at the center, limited acceleration, stop when lost.")
         followTask = Task { [weak self] in
@@ -591,7 +624,7 @@ final class DockKitModel: ObservableObject {
         isFollowing = false
         logRecordingConfiguration()
         policy.reset()
-        basketballPolicy.reset(); basketballBall = nil; basketballPlayers = nil
+        basketballPolicy.reset(); basketballBall = nil; basketballPlayers = nil; basketballStillBalls.reset()
         followVelocity = .zero
         followMessage = message
     }
@@ -690,9 +723,19 @@ final class DockKitModel: ObservableObject {
             }
         }
         if session?.isBasketball == true {
+            if calibrationStep == .leftGoal || calibrationStep == .rightGoal { latestHoops = (frame.hoops, frame.capturedAt) }
             let floor = min(confidenceThreshold, Self.basketballBallFloor)
-            if let best = ballsOnPitch(frame.candidates, at: frame.capturedAt).filter({ $0.confidence >= floor && $0.x.isFinite && $0.y.isFinite })
-                .max(by: { $0.confidence < $1.confidence }) {
+            var balls = ballsOnPitch(frame.candidates, at: frame.capturedAt).filter { $0.confidence >= floor && $0.x.isFinite && $0.y.isFinite }
+            // Spare balls by the bench etc.: remembered by direction in the hall, also while out of view.
+            if ignoreStaticCandidates, let pose = cameraPose(at: frame.capturedAt) {
+                let window = (frame.searchWindow?.rect ?? CGRect(x: 0, y: 0, width: 1, height: 1)).insetBy(dx: 0.02, dy: 0.02)
+                let keep = basketballStillBalls.filter(balls.map { pose.ray(HybridVector($0.x, $0.y)) }, now: frame.capturedAt) { direction in
+                    guard let point = pose.project(direction) else { return false }
+                    return window.contains(CGPoint(x: point.x, y: point.y))
+                }
+                balls = zip(balls, keep).filter { $0.1 }.map { $0.0 }
+            }
+            if let best = balls.max(by: { $0.confidence < $1.confidence }) {
                 basketballBall = (HybridVector(best.x, best.y), best.confidence, frame.capturedAt)
             }
             if let people = peopleOnPitch(peopleInPlay(frame.hybridPeople)), people.error == nil {
@@ -1304,9 +1347,10 @@ final class DockKitModel: ObservableObject {
             followMessage = (output.half == .left ? "Left half · " : "Right half · ") + output.reason
             if output.reason != lastBasketballReason || now - lastBasketballLog >= 5 {
                 lastBasketballReason = output.reason; lastBasketballLog = now
-                appendLog(String(format: "Basketball: %@ · %@ · target %.0f° · camera %.0f° · ball %@ · players %d", output.half.rawValue, output.reason,
+                appendLog(String(format: "Basketball: %@ · %@ · target %.0f° · camera %.0f° · ball %@ · players %d · still balls %d", output.half.rawValue, output.reason,
                                  output.target * 180 / .pi, court.relativeAzimuth(axis.azimuth) * 180 / .pi,
-                                 ball.map { String(format: "%.0f°", $0.azimuth * 180 / .pi) } ?? "none", players?.count ?? 0))
+                                 ball.map { String(format: "%.0f°", $0.azimuth * 180 / .pi) } ?? "none", players?.count ?? 0,
+                                 basketballStillBalls.stillSpotCount))
                 recordingWriter?.append("basketball", at: now, value: output)
             }
         } else {
@@ -1659,7 +1703,67 @@ extension DockKitModel {
             calibrationMessage = "Phone orientation unknown; retry in a moment."
             return
         }
-        let ray = pose.ray(HybridVector(Double(point.x), Double(point.y)))
+        markCalibrationRay(pose.ray(HybridVector(Double(point.x), Double(point.y))))
+    }
+
+    /// OK on the hoop the model found.
+    func acceptProposedHoop() {
+        guard let ray = proposedHoop, calibrationStep == .leftGoal || calibrationStep == .rightGoal else { return }
+        appendLog("Court calibration: hoop found by the model, confirmed.")
+        markCalibrationRay(ray)
+    }
+
+    /// After each turn of the camera on a hoop step: look for the hoop for 3 s (same spot in 3 analyses).
+    private func startHoopSearch() {
+        hoopSearchTask?.cancel()
+        proposedHoop = nil
+        guard session?.isBasketball == true, hoopMarking != .manual,
+              calibrationStep == .leftGoal || calibrationStep == .rightGoal else { return }
+        let step = calibrationStep
+        let start = ProcessInfo.processInfo.systemUptime
+        latestHoops = nil
+        calibrationMessage = "Looking for the hoop… (or tap the hoop rim yourself)"
+        hoopSearchTask = Task { [weak self] in
+            var streak: [PitchVector3] = []
+            var seenUntil = start
+            while !Task.isCancelled, ProcessInfo.processInfo.systemUptime - start < 3 {
+                guard let self, self.calibrationStep == step else { return }
+                if let seen = self.latestHoops, seen.time > seenUntil {
+                    seenUntil = seen.time
+                    if let best = seen.hoops.filter({ $0.confidence >= 0.4 }).max(by: { $0.confidence < $1.confidence }),
+                       let pose = self.cameraPose(at: seen.time),
+                       let ray = pose.ray(HybridVector(best.x, best.y - best.height / 4)).normalized {
+                        // The rim is the upper part of the box (the net hangs below); only its direction matters.
+                        if let first = streak.first, acos(max(-1, min(1, first.dot(ray)))) > 2 * Double.pi / 180 { streak = [] }
+                        streak.append(ray)
+                        if streak.count >= 3 {
+                            self.hoopFound(ray, confidence: best.confidence)
+                            return
+                        }
+                    }
+                }
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+            }
+            guard let self, !Task.isCancelled, self.calibrationStep == step else { return }
+            self.calibrationMessage = "Hoop not found automatically: tap the hoop rim (swipe the image if it is out of view)."
+            self.appendLog("Court calibration: no hoop found by the model; manual tap.")
+        }
+    }
+
+    private func hoopFound(_ ray: PitchVector3, confidence: Double) {
+        if hoopMarking == .automatic {
+            appendLog(String(format: "Court calibration: hoop found by the model (%.0f %%), marked.", confidence * 100))
+            markCalibrationRay(ray)
+        } else {
+            proposedHoop = ray
+            calibrationMessage = "Hoop found (circle). Tap OK, or tap the rim yourself if the circle is wrong."
+            appendLog(String(format: "Court calibration: hoop found by the model (%.0f %%), awaiting OK.", confidence * 100))
+        }
+    }
+
+    private func markCalibrationRay(_ ray: PitchVector3) {
+        hoopSearchTask?.cancel()
+        proposedHoop = nil
         let hoopTap = session?.isBasketball == true && (calibrationStep == .leftGoal || calibrationStep == .rightGoal)
         guard hoopTap || PitchCalibration.ground(ray) != nil else {
             calibrationMessage = "This point is above the horizon: tap the ground."
@@ -1788,17 +1892,30 @@ extension DockKitModel {
 
     /// Swipe on the preview while calibrating: the image follows the finger, so a swipe of the whole
     /// image width turns by one field of view (positive fraction: finger moved right, camera turns left).
-    func nudgeCamera(byImageFraction fraction: Double) {
-        guard calibrationStep != .idle, fraction.isFinite, abs(fraction) >= 0.02, let axis = attitude.axis(), let pose = cameraPose() else { return }
+    /// Swipe during calibration: the image follows the finger, sideways (pan) and up or down (tilt).
+    /// `vertical` is positive for a swipe down, which tilts the camera up.
+    func nudgeCamera(byImageFraction fraction: Double, vertical: Double = 0) {
+        guard calibrationStep != .idle, fraction.isFinite, vertical.isFinite,
+              abs(fraction) >= 0.02 || abs(vertical) >= 0.02, let axis = attitude.axis(), let pose = cameraPose() else { return }
         let fieldOfView = 2 * atan(pose.width / 2 / pose.focal)
-        turnCamera(to: axis.azimuth + max(-1, min(1, fraction)) * fieldOfView, then: nil)
+        let verticalFieldOfView = 2 * atan(pose.height / 2 / pose.focal)
+        let pan = abs(fraction) >= 0.02 ? max(-1, min(1, fraction)) * fieldOfView : 0
+        var elevation: Double?
+        if abs(vertical) >= 0.02 {
+            let now = asin(max(-1, min(1, axis.z / max(1e-9, axis.length))))
+            elevation = max(-0.6, min(0.6, now + max(-1, min(1, vertical)) * verticalFieldOfView))
+        }
+        turnCamera(to: axis.azimuth + pan, elevation: elevation, then: nil)
     }
 
     /// Closed-loop turn to a world azimuth with the gimbal, 6 s at most; the camera stops on it.
-    func turnCamera(to azimuth: Double, then message: String?) {
+    func turnCamera(to azimuth: Double, elevation: Double? = nil, then message: String?) {
         turnTask?.cancel()
+        hoopSearchTask?.cancel()
+        proposedHoop = nil
         guard let controller, azimuth.isFinite else {
             if let message { calibrationMessage = message }
+            startHoopSearch()
             return
         }
         if isFollowing { stop(message: "Calibration in progress") }
@@ -1813,27 +1930,45 @@ extension DockKitModel {
             }
             guard self.canMove, controller.startFollowing() else {
                 self.calibrationMessage = (message ?? "") + " (gimbal unavailable: turn the phone by hand)"
+                if !Task.isCancelled { self.startHoopSearch() }
                 return
             }
             let yawSign = self.invertYaw ? -1.0 : 1.0
+            let pitchSign = self.invertPitch ? -1.0 : 1.0
             let start = ProcessInfo.processInfo.systemUptime
             var settled = 0
+            var firstTiltError: Double?
             while !Task.isCancelled, ProcessInfo.processInfo.systemUptime - start < 6 {
                 guard let axis = self.attitude.axis() else { break }
                 let error = PlayerPanLeash.wrapped(azimuth - axis.azimuth)
-                if abs(error) < 1 * Double.pi / 180 { settled += 1; if settled >= 3 { break } } else { settled = 0 }
+                var tiltError = 0.0
+                if let elevation {
+                    tiltError = elevation - asin(max(-1, min(1, axis.z / max(1e-9, axis.length))))
+                }
+                // Safety: a tilt that runs away (wrong pitch sign on this gimbal) stops the turn.
+                if firstTiltError == nil { firstTiltError = abs(tiltError) }
+                if abs(tiltError) > (firstTiltError ?? 0) + 5 * Double.pi / 180 {
+                    self.appendLog("Calibration tilt moved the wrong way; stopped.")
+                    break
+                }
+                if abs(error) < 1 * Double.pi / 180, abs(tiltError) < 1 * Double.pi / 180 { settled += 1; if settled >= 3 { break } } else { settled = 0 }
                 let rate = max(-0.8, min(0.8, 2.5 * error))
-                guard controller.updateFollowingVelocity(MotorVelocity(pitch: 0, yaw: -yawSign * rate)) else { break }
+                // Up is a negative pitch command (see move(.up)).
+                let tilt = max(-0.5, min(0.5, 2.5 * tiltError))
+                guard controller.updateFollowingVelocity(MotorVelocity(pitch: -pitchSign * tilt, yaw: -yawSign * rate)) else { break }
                 do { try await Task.sleep(for: .milliseconds(66)) } catch { break }
             }
             _ = controller.updateFollowingVelocity(.zero)
             controller.stop()
             if let message, !Task.isCancelled { self.calibrationMessage = message }
+            if !Task.isCancelled { self.startHoopSearch() }
         }
     }
 
     func cancelCalibration() {
         turnTask?.cancel()
+        hoopSearchTask?.cancel()
+        proposedHoop = nil
         centerLineAzimuth = nil
         calibrationWaitTask?.cancel()
         calibrationRays = []
@@ -1891,6 +2026,14 @@ extension DockKitModel {
             let r = 0.018
             lines.append([CGPoint(x: p.x - r, y: p.y - r), CGPoint(x: p.x + r, y: p.y + r)])
             lines.append([CGPoint(x: p.x - r, y: p.y + r), CGPoint(x: p.x + r, y: p.y - r)])
+        }
+        // Hoop found by the model: a circle around it until OK.
+        if let hoop = proposedHoop, let p = pose.project(hoop) {
+            let r = 0.035
+            lines.append((0...24).map { k in
+                let a = Double(k) / 24 * 2 * Double.pi
+                return CGPoint(x: p.x + r * cos(a), y: p.y + r * sin(a) * pose.width / pose.height)
+            })
         }
         guard let pitch = pendingCalibration ?? pitchCalibration else { pitchLines = lines; return }
         if pitchLinesTask == nil { startPitchLines() }

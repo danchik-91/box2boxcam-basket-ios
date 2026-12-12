@@ -108,8 +108,8 @@ func checkBasketballPlayersFallback() async throws {
     let out = court.run(seconds: 3, players: right) { _, _ in nil }
     try expectEqual(court.policy.half, .right)
     try expectTrue(out.reason.contains("Players") || court.camera < 0)
-    // Too few players: no switch back.
-    _ = court.run(seconds: 3, players: [20 * degree, 25 * degree, 30 * degree]) { _, _ in nil }
+    // Too few players across (two still on the right): no switch back.
+    _ = court.run(seconds: 3, players: [20 * degree, 25 * degree, 30 * degree, -20 * degree, -25 * degree]) { _, _ in nil }
     try expectEqual(court.policy.half, .right)
     // A visible ball on the right keeps the right half even if players drift left.
     _ = court.run(seconds: 3, players: left) { _, _ in -25 * degree }
@@ -129,4 +129,60 @@ func checkBasketballFlickerHold() async throws {
         if court.policy.half != last { switches += 1; last = court.policy.half }
     }
     try expectTrue(switches <= 2)
+}
+
+/// 12 Dec 2026 court test, 6:45: the play went to the other half unseen; the active half emptied.
+func checkBasketballEmptyHalf() async throws {
+    var court = Court()
+    let leftPlayers = [40, 35, 30, 25, 20].map { $0 * degree }
+    _ = court.run(seconds: 2, players: leftPlayers) { _, _ in 30 * degree }
+    try expectEqual(court.policy.half, .left)
+    // Ball and players gone from view (only someone near the centre line on the right edge).
+    _ = court.run(seconds: 1.5, players: [-2 * degree]) { _, _ in nil }
+    try expectEqual(court.policy.half, .left)
+    let out = court.run(seconds: 2.5, players: [-2 * degree]) { _, _ in nil }
+    try expectEqual(court.policy.half, .right)
+    try expectTrue(out.reason.contains("empty") || court.camera < 10 * degree)
+    // The right half is empty too (time-out): no switch back.
+    _ = court.run(seconds: 6, players: []) { _, _ in nil }
+    try expectEqual(court.policy.half, .right)
+}
+
+/// 12 Dec 2026 court test, 6:44: the ball left the image at midcourt, then a spare ball on the
+/// active half was seen; the switch must still happen.
+func checkBasketballReappearBehind() async throws {
+    var court = Court()
+    _ = court.run(seconds: 3) { _, _ in 30 * degree }
+    try expectEqual(court.policy.half, .left)
+    // Slow dribble to the centre line; the camera follows with the ball near the image edge.
+    var ballAt = 30 * degree
+    _ = court.run(seconds: 4) { _, _ in ballAt = max(2 * degree, ballAt - 0.25 * degree); return ballAt }
+    try expectEqual(court.policy.half, .left)
+    // Ball unseen for 0.4 s (it went out of the image), then a false ball well inside the left half.
+    _ = court.run(seconds: 0.4) { _, _ in nil }
+    let out = court.run(seconds: 0.2) { _, _ in 28 * degree }         // false ball back on the left
+    try expectEqual(court.policy.half, .right)
+    try expectTrue(out.reason.contains("left the image") || court.policy.half == .right)
+}
+
+/// A spare ball by the bench stays ignored while the camera looks away and comes back.
+func checkWorldStaticBallFilter() async throws {
+    var filter = WorldStaticBallFilter()
+    let spare = PitchVector3(cos(0.3), sin(0.3), -0.2)
+    var t = 0.0
+    var keep: [Bool] = []
+    for _ in 0..<90 { t += 1.0 / 30; keep = filter.filter([spare], now: t) { _ in true } }   // 3 s still
+    try expectEqual(keep, [false])
+    // Out of view for 20 s, then back: still ignored at once.
+    for _ in 0..<600 { t += 1.0 / 30; _ = filter.filter([], now: t) { _ in false } }
+    keep = filter.filter([spare], now: t + 0.03) { _ in true }
+    try expectEqual(keep, [false])
+    t += 0.03
+    // A moving ball is kept.
+    var moving: [Bool] = []
+    for i in 0..<60 { t += 1.0 / 30; moving = filter.filter([PitchVector3(cos(-0.5 + Double(i) * 0.01), sin(-0.5 + Double(i) * 0.01), -0.1)], now: t) { _ in true } }
+    try expectEqual(moving, [true])
+    // In view with nothing there for 5 s: forgotten (the ball was picked up).
+    for _ in 0..<160 { t += 1.0 / 30; _ = filter.filter([], now: t) { _ in true } }
+    try expectEqual(filter.stillSpotCount, 0)
 }
