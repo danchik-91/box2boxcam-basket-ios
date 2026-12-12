@@ -39,6 +39,12 @@ public struct BasketballHalfPolicy {
     /// deeper than `releaseZone` again.
     public var followZone = 0.22
     public var releaseZone = 0.35
+    /// 12 Dec 2026 court test, 27:40: after a correct switch to the other half, the spare ball by the
+    /// bench on the half just left read as the ball crossing back, and the camera returned to the
+    /// empty half. For `returnGuard` seconds after a switch, going back needs `returnConfirmations`
+    /// detections past the centre line, and a fast pass does not count.
+    public var returnGuard = 3.0
+    public var returnConfirmations = 5
     /// The ball is kept at least this fraction of the horizontal field of view from the centre of the
     /// image on the midcourt side (0.5 would be the edge of the image).
     /// 12 Dec 2026 court test: at 0.32 a dribble across the centre line left the image before it
@@ -160,6 +166,7 @@ public struct BasketballHalfPolicy {
         }
 
         let mayChangeHalf = lastSwitchTime.map { now - $0 >= minimumHalfHold } ?? true
+        let justArrived = lastSwitchTime.map { now - $0 < returnGuard } ?? false
         if let b = freshBall {
             let s = current.sign
             let past = -s * b  // how far the ball is on the other side of the centre line
@@ -173,9 +180,9 @@ public struct BasketballHalfPolicy {
             } else if reappearedBehind {
                 current = current.other; switching = true; reason = "Ball left the image toward the other half"
                 ballVelocity = 0
-            } else if pastCount >= crossConfirmations {
+            } else if pastCount >= (justArrived ? returnConfirmations : crossConfirmations) {
                 current = current.other; switching = true; reason = "Ball crossed midcourt"
-            } else if fastTowardOther, s * b < 0.6 * span(current) {
+            } else if fastTowardOther, !justArrived, s * b < 0.6 * span(current) {
                 current = current.other; switching = true; reason = "Fast pass to the other half"
             }
         } else if let last = lastBall, half != nil, mayChangeHalf, now - last.time <= 1.0 {

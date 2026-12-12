@@ -203,3 +203,15 @@ func checkBasketballSetOffenseStill() async throws {
     try expectTrue(moved < 1 * degree)
     try expectTrue(abs(court.camera - settled) < 1 * degree)
 }
+
+/// 12 Dec 2026 court test, 27:40: just after a switch to the right half, a false ball on the left
+/// edge of the image (three detections) must not bring the camera back.
+func checkBasketballNoQuickReturn() async throws {
+    var court = Court()
+    _ = court.run(seconds: 3) { _, _ in 30 * degree }
+    _ = court.run(seconds: 1.5) { _, _ in -30 * degree }              // play moved right
+    try expectEqual(court.policy.half, .right)
+    _ = court.run(seconds: 0.1) { _, _ in 17 * degree }                // three frames of a false ball
+    _ = court.run(seconds: 0.5) { _, _ in -25 * degree }
+    try expectEqual(court.policy.half, .right)
+}
