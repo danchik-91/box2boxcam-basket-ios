@@ -1706,6 +1706,19 @@ extension DockKitModel {
         markCalibrationRay(pose.ray(HybridVector(Double(point.x), Double(point.y))))
     }
 
+    /// Delayed start: tracking off, camera turned to the court's centre line (or left where it is
+    /// without a court) and held there by the stopped motors.
+    func parkOnCentreLine() {
+        if isFollowing { stop(message: "Delayed start: camera on the centre line") }
+        if let court = pitchCalibration {
+            turnCamera(to: court.centerAzimuth, then: nil)
+            appendLog("Delayed start: camera turned to the centre line.")
+        }
+    }
+
+    /// Journal line from the screens.
+    func appendJournal(_ message: String) { appendLog(message) }
+
     /// OK on the hoop the model found.
     func acceptProposedHoop() {
         guard let ray = proposedHoop, calibrationStep == .leftGoal || calibrationStep == .rightGoal else { return }

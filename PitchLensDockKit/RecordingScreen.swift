@@ -14,6 +14,12 @@ struct RecordingScreen: View {
     @State private var showSettings = false
     @State private var notice: String?
     @State private var kickoffTask: Task<Void, Never>?
+    /// Delayed start (Danil, 12 Dec 2026): camera parked on the centre line, tracking off, then
+    /// tracking and recording start together when the countdown ends.
+    @State private var showDelayPicker = false
+    @State private var delaySeconds = 60.0
+    @State private var countdownEnd: Date?
+    @State private var countdownTask: Task<Void, Never>?
 
     var body: some View {
         GeometryReader { geometry in
@@ -37,6 +43,8 @@ struct RecordingScreen: View {
                 hud(landscape: landscape)
                     .padding(.horizontal, landscape ? 20 : 16)
                     .padding(.vertical, landscape ? 12 : 10)
+                if showDelayPicker { delayPicker }
+                if let countdownEnd { countdownOverlay(until: countdownEnd) }
             }
         }
         .statusBarHidden()
@@ -47,7 +55,7 @@ struct RecordingScreen: View {
             if basketball && !status.calibrated { model.beginCalibrationWhenReady() }
             else if kickoff { startKickoff() }
         }
-        .onDisappear { kickoffTask?.cancel() }
+        .onDisappear { kickoffTask?.cancel(); countdownTask?.cancel() }
     }
 
     private var recording: Bool { status.recordingState != .idle }
@@ -67,6 +75,7 @@ struct RecordingScreen: View {
                 HStack(spacing: 12) {
                     if !recording { backButton }
                     recordCapsule
+                    if !recording { delayButton }
                     summaryCapsule
                     Spacer(minLength: 0)
                     DriverIndicator(driver: status.driver, following: status.following)
@@ -75,6 +84,7 @@ struct RecordingScreen: View {
                 HStack(spacing: 10) {
                     if !recording { backButton }
                     recordCapsule
+                    if !recording { delayButton }
                     Spacer(minLength: 0)
                     DriverIndicator(driver: status.driver, following: status.following)
                 }
@@ -322,6 +332,87 @@ struct RecordingScreen: View {
                 .overlay(Capsule().strokeBorder(filled ? PL.neon : PL.paper, lineWidth: 2))
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: Delayed start
+
+    private var delayButton: some View {
+        Button {
+            notice = nil
+            model.parkOnCentreLine()
+            showDelayPicker = true
+        } label: {
+            Image(systemName: "timer").font(.system(size: 18, weight: .bold))
+                .foregroundStyle(PL.ground).frame(width: 44, height: 44)
+                .background(PL.orange, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(countdownEnd != nil || calibrating)
+        .accessibilityLabel("Delayed start: record later")
+    }
+
+    private var delayPicker: some View {
+        VStack(spacing: 14) {
+            Text("Start recording in").plLabel(13, tracking: 0.08)
+            Text(Self.delay(delaySeconds)).plDisplay(44).monospacedDigit()
+            Slider(value: $delaySeconds, in: 30...300, step: 30) {
+                Text("Delay")
+            } minimumValueLabel: { Text("0:30").font(PL.font(12, .light)) }
+              maximumValueLabel: { Text("5:00").font(PL.font(12, .light)) }
+                .tint(PL.orange)
+            HStack(spacing: 12) {
+                pillButton("Cancel", filled: false) { showDelayPicker = false }
+                pillButton("Start timer", filled: true) { startCountdown() }
+            }
+        }
+        .foregroundStyle(PL.paper)
+        .padding(20)
+        .frame(maxWidth: 380)
+        .background(PL.ground.opacity(0.92), in: RoundedRectangle(cornerRadius: 24))
+        .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(PL.orange, lineWidth: 2))
+        .padding(24)
+    }
+
+    private func countdownOverlay(until end: Date) -> some View {
+        VStack(spacing: 16) {
+            TimelineView(.periodic(from: .now, by: 0.5)) { context in
+                Text("Recording starts in \(Self.delay(max(0, end.timeIntervalSince(context.date).rounded(.up))))")
+                    .plDisplay(40).monospacedDigit().multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.5)
+            }
+            pillButton("Cancel", filled: false) { cancelCountdown() }
+        }
+        .foregroundStyle(PL.paper)
+        .padding(24)
+        .background(PL.ground.opacity(0.8), in: RoundedRectangle(cornerRadius: 28))
+        .padding(24)
+    }
+
+    private func startCountdown() {
+        showDelayPicker = false
+        let end = Date().addingTimeInterval(delaySeconds)
+        countdownEnd = end
+        model.appendJournal(String(format: "Delayed start: recording in %.0f s.", delaySeconds))
+        countdownTask?.cancel()
+        countdownTask = Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(max(0, end.timeIntervalSinceNow))) } catch { return }
+            countdownEnd = nil
+            startKickoff()
+            startRecording()
+        }
+    }
+
+    private func cancelCountdown() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        countdownEnd = nil
+        model.appendJournal("Delayed start cancelled.")
+    }
+
+    /// 0:30, 1:00, 1:30 … 5:00
+    static func delay(_ seconds: Double) -> String {
+        let s = max(0, Int(seconds))
+        return String(format: "%d:%02d", s / 60, s % 60)
     }
 
     // MARK: Actions
