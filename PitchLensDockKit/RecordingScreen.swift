@@ -355,9 +355,9 @@ struct RecordingScreen: View {
         VStack(spacing: 14) {
             Text("Start recording in").plLabel(13, tracking: 0.08)
             Text(Self.delay(delaySeconds)).plDisplay(44).monospacedDigit()
-            Slider(value: $delaySeconds, in: 30...300, step: 30) {
+            Slider(value: $delaySeconds, in: 10...300, step: 10) {
                 Text("Delay")
-            } minimumValueLabel: { Text("0:30").font(PL.font(12, .light)) }
+            } minimumValueLabel: { Text("0:10").font(PL.font(12, .light)) }
               maximumValueLabel: { Text("5:00").font(PL.font(12, .light)) }
                 .tint(PL.orange)
             HStack(spacing: 12) {
@@ -409,7 +409,7 @@ struct RecordingScreen: View {
         model.appendJournal("Delayed start cancelled.")
     }
 
-    /// 0:30, 1:00, 1:30 … 5:00
+    /// 0:10, 0:20 … 5:00 (10 s steps since 13 Dec 2026)
     static func delay(_ seconds: Double) -> String {
         let s = max(0, Int(seconds))
         return String(format: "%d:%02d", s / 60, s % 60)
