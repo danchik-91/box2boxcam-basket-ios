@@ -1767,11 +1767,12 @@ extension DockKitModel {
 
     /// Delayed start: tracking off, camera turned to the court's centre line (or left where it is
     /// without a court) and held there by the stopped motors.
-    func parkOnCentreLine() {
-        if isFollowing { stop(message: "Delayed start: camera on the centre line") }
+    /// Also after the court is marked: tracking off until Film, swipes turn the camera.
+    func parkOnCentreLine(_ reason: String = "Delayed start") {
+        if isFollowing { stop(message: reason + ": camera on the centre line") }
         if let court = pitchCalibration {
             turnCamera(to: court.centerAzimuth, then: nil)
-            appendLog("Delayed start: camera turned to the centre line.")
+            appendLog(reason + ": camera turned to the centre line, tracking off.")
         }
     }
 
@@ -1967,7 +1968,7 @@ extension DockKitModel {
     /// Swipe during calibration: the image follows the finger, sideways (pan) and up or down (tilt).
     /// `vertical` is positive for a swipe down, which tilts the camera up.
     func nudgeCamera(byImageFraction fraction: Double, vertical: Double = 0) {
-        guard calibrationStep != .idle, fraction.isFinite, vertical.isFinite,
+        guard calibrationStep != .idle || !isFollowing, fraction.isFinite, vertical.isFinite,
               abs(fraction) >= 0.02 || abs(vertical) >= 0.02, let axis = attitude.axis(), let pose = cameraPose() else { return }
         let fieldOfView = 2 * atan(pose.width / 2 / pose.focal)
         let verticalFieldOfView = 2 * atan(pose.height / 2 / pose.focal)

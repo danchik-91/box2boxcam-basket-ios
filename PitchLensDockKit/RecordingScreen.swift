@@ -26,9 +26,10 @@ struct RecordingScreen: View {
             let landscape = geometry.size.width > geometry.size.height
             ZStack {
                 LivePreviewLayer(model: model, diagnosticTop: landscape ? 74 : 132)
-                    // Basketball calibration: swipe the image to turn the gimbal (the image follows the finger).
+                    // Basketball: swipe the image to turn the gimbal (the image follows the finger), while
+                    // marking the court and whenever tracking is off (14 Dec 2026, Danil).
                     .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
-                        guard basketball, calibrating, geometry.size.width > 0, geometry.size.height > 0 else { return }
+                        guard basketball, calibrating || !status.following, geometry.size.width > 0, geometry.size.height > 0 else { return }
                         // The dominant direction only, so a sideways swipe does not tilt.
                         let dx = Double(value.translation.width / geometry.size.width)
                         let dy = Double(value.translation.height / geometry.size.height)
@@ -53,6 +54,7 @@ struct RecordingScreen: View {
         .onAppear {
             // Basketball needs the court before the camera can hold a half: mark the hoops first.
             if basketball && !status.calibrated { model.beginCalibrationWhenReady() }
+            else if basketball { model.parkOnCentreLine("Court ready") }
             else if kickoff { startKickoff() }
         }
         .onDisappear { kickoffTask?.cancel(); countdownTask?.cancel() }
@@ -265,7 +267,10 @@ struct RecordingScreen: View {
         if status.calibrationStep == .review {
             pillButton("Confirm", filled: true) {
                 model.acceptCalibration()
-                if kickoff { startKickoff() }
+                // Basketball: tracking stays off and the camera waits on the centre line (swipes turn
+                // it); Film starts tracking.
+                if basketball { kickoffTask?.cancel(); model.parkOnCentreLine("Court marked") }
+                else if kickoff { startKickoff() }
             }
             pillButton("Start again", filled: false) { model.beginCalibration() }
         } else if basketball && status.calibrationStep == .centerLine {
@@ -421,6 +426,8 @@ struct RecordingScreen: View {
         notice = nil
         guard model.canRecord else { notice = "Camera not ready yet; retry in a moment."; return }
         model.startRecording()
+        // Basketball: filming starts tracking too.
+        if basketball && !status.following && !calibrating { startKickoff() }
     }
 
     private func toggleFollowing() {
