@@ -258,3 +258,23 @@ func checkStillPeopleFilter() async throws {
     }
     try expectEqual(flags, [false, true, true])
 }
+
+/// Ball above the rim, then through it: one basket; a ball passing beside the hoop: none.
+func checkMadeBasket() async throws {
+    var detector = MadeBasketDetector()
+    let hoop = BallCandidate(x: 0.8, y: 0.3, width: 0.04, height: 0.06, confidence: 0.9)
+    func ball(_ x: Double, _ y: Double) -> BallCandidate { BallCandidate(x: x, y: y, width: 0.012, height: 0.02, confidence: 0.6) }
+    var t = 0.0, events = 0
+    for y in stride(from: 0.15, through: 0.36, by: 0.02) {
+        t += 1.0 / 15
+        if detector.update(hoops: [hoop], balls: [ball(0.805, y)], time: t) != nil { events += 1 }
+    }
+    try expectEqual(events, 1)
+    // A miss falling beside the hoop, 5 s later.
+    t += 5; events = 0
+    for y in stride(from: 0.15, through: 0.36, by: 0.02) {
+        t += 1.0 / 15
+        if detector.update(hoops: [hoop], balls: [ball(0.86, y)], time: t) != nil { events += 1 }
+    }
+    try expectEqual(events, 0)
+}

@@ -306,6 +306,7 @@ final class DockKitModel: ObservableObject {
     private var basketballStillBalls = WorldStaticBallFilter()
     private var basketballSelector = BasketballBallSelector()
     private var basketballStillPeople = StillPeopleFilter()
+    private var madeBaskets = MadeBasketDetector()
     /// Basketball calibration (Danil, 12 Dec 2026): the model finds the hoop. Automatic marks it at
     /// once, confirm shows it for an OK (or a tap elsewhere), manual waits for the tap as before.
     enum HoopMarking: String, CaseIterable, Identifiable {
@@ -608,7 +609,7 @@ final class DockKitModel: ObservableObject {
         isFollowing = true
         logRecordingConfiguration()
         policy.reset()
-        basketballPolicy.reset(); basketballBall = nil; basketballPlayers = nil; basketballStillBalls.reset(); basketballSelector.reset(); basketballStillPeople.reset()
+        basketballPolicy.reset(); basketballBall = nil; basketballPlayers = nil; basketballStillBalls.reset(); basketballSelector.reset(); basketballStillPeople.reset(); madeBaskets.reset()
         panLeash.reset()
         appendLog(useHybrid ? "Hybrid tracking started: steady ball, players handover and orientations." : "Ball tracking started: aim at the center, limited acceleration, stop when lost.")
         followTask = Task { [weak self] in
@@ -626,7 +627,7 @@ final class DockKitModel: ObservableObject {
         isFollowing = false
         logRecordingConfiguration()
         policy.reset()
-        basketballPolicy.reset(); basketballBall = nil; basketballPlayers = nil; basketballStillBalls.reset(); basketballSelector.reset(); basketballStillPeople.reset()
+        basketballPolicy.reset(); basketballBall = nil; basketballPlayers = nil; basketballStillBalls.reset(); basketballSelector.reset(); basketballStillPeople.reset(); madeBaskets.reset()
         followVelocity = .zero
         followMessage = message
     }
@@ -750,6 +751,12 @@ final class DockKitModel: ObservableObject {
                     feet = zip(feet, moving).filter { $0.1 }.map { $0.0 }
                 }
                 basketballPlayers = (feet, people.timestamp)
+            }
+            // Made baskets (log only, first try): ball above the rim, then in or under the hoop.
+            if calibrationStep == .idle, let basket = madeBaskets.update(hoops: frame.hoops, balls: balls, time: frame.capturedAt) {
+                let side = basketballPolicy.half.map { $0 == .left ? "left" : "right" } ?? "unknown"
+                appendLog(String(format: "Basket made? (%@ hoop, ball %.0f %%)", side, basket.ballConfidence * 100))
+                recordingWriter?.append("madeBasket", at: frame.capturedAt, value: basket)
             }
             if let pose = cameraPose(at: frame.capturedAt) {
                 // The tracked ball keeps priority; a new one needs 3 detections, near the players.
