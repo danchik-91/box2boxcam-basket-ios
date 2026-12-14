@@ -215,3 +215,33 @@ func checkBasketballNoQuickReturn() async throws {
     _ = court.run(seconds: 0.5) { _, _ in -25 * degree }
     try expectEqual(court.policy.half, .right)
 }
+
+private func dir(_ azimuthDegrees: Double, _ elevationDegrees: Double = -5) -> PitchVector3 {
+    let a = azimuthDegrees * degree, e = elevationDegrees * degree
+    return PitchVector3(cos(e) * cos(a), cos(e) * sin(a), sin(e))
+}
+
+/// A tracked ball keeps priority over a more confident spare ball; a new ball needs 3 detections.
+func checkBasketballBallSelector() async throws {
+    var selector = BasketballBallSelector()
+    var t = 0.0
+    typealias C = BasketballBallSelector.Candidate
+    // Two detections: not yet a ball.
+    for i in 0..<2 { t += 1.0 / 30; try expectEqual(selector.update([C(direction: dir(10 + Double(i) * 0.3), confidence: 0.5)], players: nil, time: t), nil) }
+    t += 1.0 / 30
+    try expectEqual(selector.update([C(direction: dir(10.6), confidence: 0.5)], players: nil, time: t), 0)
+    // A spare ball at 30° with 0.9 confidence appears: the tracked ball (index 1) still wins.
+    for i in 0..<30 {
+        t += 1.0 / 30
+        let chosen = selector.update([C(direction: dir(30), confidence: 0.9), C(direction: dir(10.9 + Double(i) * 0.3), confidence: 0.4)], players: nil, time: t)
+        try expectEqual(chosen, 1)
+    }
+    // Lost for 1 s: a new ball far from the players is not taken.
+    t += 1.0
+    let players = [-20.0, -15, -10, -5].map { $0 * degree }
+    for _ in 0..<5 { t += 1.0 / 30; try expectEqual(selector.update([C(direction: dir(30), confidence: 0.9)], players: players, time: t), nil) }
+    // One near the players is, after 3 detections.
+    var last: Int?
+    for i in 0..<3 { t += 1.0 / 30; last = selector.update([C(direction: dir(30), confidence: 0.9), C(direction: dir(-12 + Double(i) * 0.2), confidence: 0.3)], players: players, time: t) }
+    try expectEqual(last, 1)
+}
