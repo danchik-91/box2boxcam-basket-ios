@@ -39,6 +39,7 @@ struct CheckRunner {
             ("basketball: flickering detections on both halves do not flip the half", checkBasketballFlickerHold),
             ("basketball: fast pass jumps to the other half", checkBasketballFastPass),
             ("basketball: an empty active half switches to the other half", checkBasketballEmptyHalf),
+            ("basketball: nobody on a new half goes back, then waits at the centre", checkBasketballWrongHalfGoesBack),
             ("basketball: a ball leaving at midcourt then a false ball behind still switches", checkBasketballReappearBehind),
             ("basketball: still balls remembered by world direction", checkWorldStaticBallFilter),
             ("basketball: set offense around the arc keeps the camera still", checkBasketballSetOffenseStill),

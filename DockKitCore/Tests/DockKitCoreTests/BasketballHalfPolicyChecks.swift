@@ -143,9 +143,51 @@ func checkBasketballEmptyHalf() async throws {
     let out = court.run(seconds: 2.5, players: [-2 * degree]) { _, _ in nil }
     try expectEqual(court.policy.half, .right)
     try expectTrue(out.reason.contains("empty") || court.camera < 10 * degree)
-    // The right half is empty too (time-out): no switch back.
-    _ = court.run(seconds: 6, players: []) { _, _ in nil }
+    // The right half is empty too (a break): one going back, then waiting at the centre line, no
+    // ping-pong.
+    _ = court.run(seconds: 1, players: []) { _, _ in nil }
     try expectEqual(court.policy.half, .right)
+    var switches = 0, last = court.policy.half
+    for _ in 0..<60 {
+        _ = court.run(seconds: 0.25, players: []) { _, _ in nil }
+        if court.policy.half != last { switches += 1; last = court.policy.half }
+    }
+    try expectTrue(switches <= 1)
+    try expectTrue(court.policy.waitingAtCentre)
+    try expectTrue(abs(court.camera) < 3 * degree)
+    // Players gather on the right side of the centre: the camera takes the right half.
+    _ = court.run(seconds: 3, players: [-10, -15, -20].map { $0 * degree }) { _, _ in nil }
+    try expectEqual(court.policy.half, .right)
+    try expectTrue(!court.policy.waitingAtCentre)
+    try expectTrue(court.camera < -20 * degree)
+}
+
+/// 14 Dec 2026 match 3, 5:01: a false "ball left the image" switch onto the empty right half; the
+/// play stayed on the left and the camera held the empty half for 24 s.
+func checkBasketballWrongHalfGoesBack() async throws {
+    var court = Court()
+    let leftPlayers = [40, 35, 30, 25, 20].map { $0 * degree }
+    _ = court.run(seconds: 3, players: leftPlayers) { _, _ in 30 * degree }
+    try expectEqual(court.policy.half, .left)
+    // Ball darts to the midcourt edge of the image and is lost: switch to the right.
+    var ballAt = 30 * degree
+    _ = court.run(seconds: 0.5, players: leftPlayers) { _, cam in ballAt -= 2 * degree; return ballAt > cam - 27 * degree ? ballAt : nil }
+    _ = court.run(seconds: 1.5, players: []) { _, _ in nil }
+    try expectEqual(court.policy.half, .right)
+    // Nobody on the right: back to the left within about 4 s, and stays there with the play.
+    _ = court.run(seconds: 4, players: []) { _, _ in nil }
+    try expectEqual(court.policy.half, .left)
+    let out = court.run(seconds: 3, players: leftPlayers) { _, _ in nil }
+    try expectEqual(court.policy.half, .left)
+    try expectTrue(court.camera > 20 * degree)
+    try expectTrue(!court.policy.waitingAtCentre)
+    _ = out
+    // A real switch with play arriving later than the time-out is not undone while the ball is there.
+    var c2 = Court()
+    _ = c2.run(seconds: 3, players: leftPlayers) { _, _ in 30 * degree }
+    var b2 = 30 * degree
+    _ = c2.run(seconds: 8, players: []) { _, _ in b2 = max(-35 * degree, b2 - 0.5 * degree); return b2 }
+    try expectEqual(c2.policy.half, .right)
 }
 
 /// 12 Dec 2026 court test, 6:44: the ball left the image at midcourt, then a spare ball on the
