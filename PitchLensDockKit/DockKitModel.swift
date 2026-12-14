@@ -325,6 +325,7 @@ final class DockKitModel: ObservableObject {
     }
     /// Hoop found by the model, waiting for OK (world direction, so it stays put on the image).
     @Published private(set) var proposedHoop: PitchVector3?
+    private var cornerSnapTask: Task<Void, Never>?
     private var hoopSearchTask: Task<Void, Never>?
     private var latestHoops: (hoops: [BallCandidate], time: Double)?
     static let basketballBallFloor = 0.15
@@ -1733,7 +1734,35 @@ extension DockKitModel {
             calibrationMessage = "Phone orientation unknown; retry in a moment."
             return
         }
-        markCalibrationRay(pose.ray(HybridVector(Double(point.x), Double(point.y))))
+        let step = calibrationStep
+        guard session?.isBasketball == true, step == .leftCorner || step == .rightCorner else {
+            markCalibrationRay(pose.ray(HybridVector(Double(point.x), Double(point.y))))
+            return
+        }
+        // Court corner: snap to the painted corner near the tap, whatever its colour; keep the tap
+        // when no clear corner is there (14 Dec 2026, Danil).
+        cornerSnapTask?.cancel()
+        cornerSnapTask = Task { [weak self] in
+            guard let self else { return }
+            var target = point
+            if let patch = await self.camera.imagePatch(around: point, radius: 48), !Task.isCancelled {
+                let tapX = Double(point.x) * patch.imageWidth - patch.left
+                let tapY = Double(point.y) * patch.imageHeight - patch.top
+                let snapped = await Task.detached(priority: .userInitiated) {
+                    CourtCornerSnapper().snap(rgb: patch.rgb, width: patch.size, height: patch.size, tapX: tapX, tapY: tapY)
+                }.value
+                if let snapped {
+                    target = CGPoint(x: (patch.left + snapped.x) / patch.imageWidth, y: (patch.top + snapped.y) / patch.imageHeight)
+                    self.appendLog(String(format: "Court calibration: corner snapped to the painted lines (moved %.0f px, lines at %.0f°).",
+                                          ((snapped.x - tapX) * (snapped.x - tapX) + (snapped.y - tapY) * (snapped.y - tapY)).squareRoot(),
+                                          snapped.angleDegrees))
+                } else {
+                    self.appendLog("Court calibration: no painted corner near the tap; tap kept.")
+                }
+            }
+            guard !Task.isCancelled, self.calibrationStep == step else { return }
+            self.markCalibrationRay(pose.ray(HybridVector(Double(target.x), Double(target.y))))
+        }
     }
 
     /// Delayed start: tracking off, camera turned to the court's centre line (or left where it is

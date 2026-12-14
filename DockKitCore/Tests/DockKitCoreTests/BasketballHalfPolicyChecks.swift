@@ -341,3 +341,49 @@ func checkBasketballPlayersLeaveAtMidcourt() async throws {
     try expectTrue(middle < 1.0)
     try expectTrue(baseline > 1.3 && baseline < 4.0)
 }
+
+/// 14 Dec 2026 (Danil): a tapped court corner snaps to the painted corner nearby, whatever its colour.
+func checkCourtCornerSnapper() async throws {
+    let size = 96
+    func patch(_ paint: (Int, Int) -> (UInt8, UInt8, UInt8)?) -> [UInt8] {
+        var rgb = [UInt8](repeating: 0, count: size * size * 3)
+        for y in 0..<size {
+            for x in 0..<size {
+                // Parquet: orange boards with darker seams every 9 px and some grain.
+                let seam = (x + 2 * y) % 9 == 0
+                let grain = UInt8((x * 7 + y * 13) % 11)
+                var c: (UInt8, UInt8, UInt8) = seam ? (140, 100, 50) : (200 - grain, 150 - grain, 80)
+                if let p = paint(x, y) { c = p }
+                rgb[3 * (y * size + x)] = c.0; rgb[3 * (y * size + x) + 1] = c.1; rgb[3 * (y * size + x) + 2] = c.2
+            }
+        }
+        return rgb
+    }
+    // Corner of a red court at (52, 40): baseline going right at a slant, sideline going down-left.
+    let corner = (52.0, 40.0)
+    func onLine(_ x: Int, _ y: Int, dx: Double, dy: Double, half: Double) -> Bool {
+        let px = Double(x) - corner.0, py = Double(y) - corner.1
+        let along = px * dx + py * dy
+        let across = abs(-px * dy + py * dx)
+        return along >= -half && across <= half
+    }
+    let red: (UInt8, UInt8, UInt8) = (200, 50, 55)
+    let l1 = (cos(0.25), sin(0.25)), l2 = (cos(2.2), sin(2.2))
+    let cornerPatch = patch { x, y in
+        onLine(x, y, dx: l1.0, dy: l1.1, half: 3) || onLine(x, y, dx: l2.0, dy: l2.1, half: 3) ? red : nil
+    }
+    let snapper = CourtCornerSnapper()
+    let found = snapper.snap(rgb: cornerPatch, width: size, height: size, tapX: 40, tapY: 58)
+    try expectTrue(found != nil)
+    guard let r = found else { return }
+    try expectTrue(abs(r.x - corner.0) < 3 && abs(r.y - corner.1) < 3)
+    // Blue corner works the same.
+    let bluePatch = patch { x, y in
+        onLine(x, y, dx: l1.0, dy: l1.1, half: 4) || onLine(x, y, dx: l2.0, dy: l2.1, half: 4) ? (40, 110, 220) : nil
+    }
+    try expectTrue(snapper.snap(rgb: bluePatch, width: size, height: size, tapX: 60, tapY: 30) != nil)
+    // One line only, or bare parquet: the tap is kept.
+    let single = patch { x, y in onLine(x, y, dx: l1.0, dy: l1.1, half: 3) || onLine(x, y, dx: -l1.0, dy: -l1.1, half: 3) ? red : nil }
+    try expectTrue(snapper.snap(rgb: single, width: size, height: size, tapX: 48, tapY: 48) == nil)
+    try expectTrue(snapper.snap(rgb: patch { _, _ in nil }, width: size, height: size, tapX: 48, tapY: 48) == nil)
+}

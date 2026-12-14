@@ -41,6 +41,7 @@ struct CheckRunner {
             ("basketball: an empty active half switches to the other half", checkBasketballEmptyHalf),
             ("basketball: nobody on a new half goes back, then waits at the centre", checkBasketballWrongHalfGoesBack),
             ("basketball: players leaving at midcourt switch sooner", checkBasketballPlayersLeaveAtMidcourt),
+            ("court calibration: a tapped corner snaps to the painted corner", checkCourtCornerSnapper),
             ("basketball: a ball leaving at midcourt then a false ball behind still switches", checkBasketballReappearBehind),
             ("basketball: still balls remembered by world direction", checkWorldStaticBallFilter),
             ("basketball: set offense around the arc keeps the camera still", checkBasketballSetOffenseStill),

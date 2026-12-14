@@ -3,6 +3,16 @@ import CoreML
 import CoreImage
 import Vision
 
+/// Square RGB patch of the analysed image: `left`/`top` in upright image pixels.
+struct ImagePatch: Sendable {
+    var rgb: [UInt8]
+    var size: Int
+    var left: Double
+    var top: Double
+    var imageWidth: Double
+    var imageHeight: Double
+}
+
 enum BallDetectorProfile: String, CaseIterable, Identifiable, Sendable {
     // The open box2boxcam ball model v1.0 (YOLO26s, 960 px), downloaded by scripts/fetch-models.sh.
     case smallV006
@@ -370,6 +380,53 @@ final class BallDetector: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         let smoothed = smoothedAnalysisInterval.map { $0 * 0.8 + interval * 0.2 } ?? interval
         smoothedAnalysisInterval = smoothed
         return 1 / smoothed
+    }
+
+    /// Pixels around a point of the last analysed image (upright, normalised 0...1 from the top left),
+    /// for snapping a calibration tap to the painted court lines. `radius` is in pixels of a 1080 px
+    /// tall image and scales with the real image.
+    func patch(around point: CGPoint, radius: Double, completion: @escaping (ImagePatch?) -> Void) {
+        queue.async {
+            guard self.enabled, let pixels = self.lastPixels, let frame = self.lastFrame else { completion(nil); return }
+            let orientation: CGImagePropertyOrientation
+            switch frame.rotationAngle {
+            case 90: orientation = .right
+            case 180: orientation = .down
+            case 270: orientation = .left
+            default: orientation = .up
+            }
+            self.snapshotQueue.async {
+                let image = CIImage(cvPixelBuffer: pixels).oriented(orientation)
+                let extent = image.extent
+                let width = extent.width, height = extent.height
+                let r = (radius * Double(min(width, height)) / 1080).rounded()
+                let side = Int(2 * r)
+                let left = (Double(point.x) * width - r).rounded(), top = (Double(point.y) * height - r).rounded()
+                guard side >= 16, left >= 0, top >= 0, left + 2 * r <= width, top + 2 * r <= height else { completion(nil); return }
+                // Core Image counts y from the bottom.
+                let rect = CGRect(x: extent.minX + left, y: extent.minY + height - top - 2 * r, width: 2 * r, height: 2 * r)
+                let context = CIContext()
+                let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+                guard let cgImage = context.createCGImage(image, from: rect, format: .RGBA8, colorSpace: colorSpace) else {
+                    completion(nil); return
+                }
+                var rgba = [UInt8](repeating: 0, count: side * side * 4)
+                let drawn = rgba.withUnsafeMutableBytes { buffer -> Bool in
+                    guard let bitmap = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8,
+                                                 bytesPerRow: side * 4, space: colorSpace,
+                                                 bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+                    bitmap.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
+                    return true
+                }
+                guard drawn else { completion(nil); return }
+                var rgb = [UInt8](repeating: 0, count: side * side * 3)
+                for i in 0..<(side * side) {
+                    rgb[3 * i] = rgba[4 * i]; rgb[3 * i + 1] = rgba[4 * i + 1]; rgb[3 * i + 2] = rgba[4 * i + 2]
+                }
+                completion(ImagePatch(rgb: rgb, size: side, left: left, top: top,
+                                      imageWidth: width, imageHeight: height))
+            }
+        }
     }
 
     /// Save only when the user requests a diagnostic, using the exact last analyzed

@@ -396,6 +396,14 @@ final class CameraController: ObservableObject {
                            profile: detectorProfile, rotationAngle: rotationAngle)
     }
 
+    /// Pixels around a point of the last analysed image (calibration taps).
+    func imagePatch(around point: CGPoint, radius: Double) async -> ImagePatch? {
+        guard isRunning, !isSwitchingCamera else { return nil }
+        return await withCheckedContinuation { continuation in
+            detector.patch(around: point, radius: radius) { continuation.resume(returning: $0) }
+        }
+    }
+
     func captureDiagnosticFrame() async throws -> BallDiagnosticSnapshot {
         guard isRunning, !isSwitchingCamera else {
             throw NSError(domain: "PitchLens.Snapshot", code: 3,
