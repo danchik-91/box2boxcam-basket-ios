@@ -245,3 +245,16 @@ func checkBasketballBallSelector() async throws {
     for i in 0..<3 { t += 1.0 / 30; last = selector.update([C(direction: dir(30), confidence: 0.9), C(direction: dir(-12 + Double(i) * 0.2), confidence: 0.3)], players: players, time: t) }
     try expectEqual(last, 1)
 }
+
+/// 12 Dec 2026, 23:00: substitutes sitting on the bench are not players; runners are.
+func checkStillPeopleFilter() async throws {
+    var filter = StillPeopleFilter()
+    let k = 0.7
+    var t = 0.0, flags: [Bool] = []
+    for i in 0..<60 {   // 6 s at 10 Hz
+        t += 0.1
+        let bench = HybridVector(5, 12), runner = HybridVector(-3 + Double(i) * 0.3 * k, 6)
+        flags = filter.update([bench, runner, nil], time: t, unitsPerMetre: k)
+    }
+    try expectEqual(flags, [false, true, true])
+}

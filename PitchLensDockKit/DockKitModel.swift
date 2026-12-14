@@ -305,6 +305,7 @@ final class DockKitModel: ObservableObject {
     private var basketballPlayers: (feet: [HybridVector], time: Double)?
     private var basketballStillBalls = WorldStaticBallFilter()
     private var basketballSelector = BasketballBallSelector()
+    private var basketballStillPeople = StillPeopleFilter()
     /// Basketball calibration (Danil, 12 Dec 2026): the model finds the hoop. Automatic marks it at
     /// once, confirm shows it for an OK (or a tap elsewhere), manual waits for the tap as before.
     enum HoopMarking: String, CaseIterable, Identifiable {
@@ -607,7 +608,7 @@ final class DockKitModel: ObservableObject {
         isFollowing = true
         logRecordingConfiguration()
         policy.reset()
-        basketballPolicy.reset(); basketballBall = nil; basketballPlayers = nil; basketballStillBalls.reset(); basketballSelector.reset()
+        basketballPolicy.reset(); basketballBall = nil; basketballPlayers = nil; basketballStillBalls.reset(); basketballSelector.reset(); basketballStillPeople.reset()
         panLeash.reset()
         appendLog(useHybrid ? "Hybrid tracking started: steady ball, players handover and orientations." : "Ball tracking started: aim at the center, limited acceleration, stop when lost.")
         followTask = Task { [weak self] in
@@ -625,7 +626,7 @@ final class DockKitModel: ObservableObject {
         isFollowing = false
         logRecordingConfiguration()
         policy.reset()
-        basketballPolicy.reset(); basketballBall = nil; basketballPlayers = nil; basketballStillBalls.reset(); basketballSelector.reset()
+        basketballPolicy.reset(); basketballBall = nil; basketballPlayers = nil; basketballStillBalls.reset(); basketballSelector.reset(); basketballStillPeople.reset()
         followVelocity = .zero
         followMessage = message
     }
@@ -736,11 +737,19 @@ final class DockKitModel: ObservableObject {
                 }
                 balls = zip(balls, keep).filter { $0.1 }.map { $0.0 }
             }
-            if let people = peopleOnPitch(peopleInPlay(frame.hybridPeople)), people.error == nil {
-                basketballPlayers = (people.people.map { person in
+            if let people = peopleOnPitch(peopleInPlay(frame.hybridPeople)), people.error == nil,
+               basketballPlayers.map({ people.timestamp > $0.time }) ?? true {
+                var feet = people.people.map { person in
                     let ankles = person.joints.count == 17 ? [person.joints[15], person.joints[16]].filter { $0.confidence >= 0.4 && $0.point.finite } : []
                     return ankles.isEmpty ? person.foot : ankles.map(\.point).reduce(.zero, +) / Double(ankles.count)
-                }, people.timestamp)
+                }
+                // Substitutes, coaches and the scorer's table sit still: they are not players.
+                if let court = pitchCalibration, let pose = cameraPose(at: people.timestamp) {
+                    let moving = basketballStillPeople.update(feet.map { PitchCalibration.ground(pose.ray($0)) },
+                        time: people.timestamp, unitsPerMetre: court.halfLength / 12.425)
+                    feet = zip(feet, moving).filter { $0.1 }.map { $0.0 }
+                }
+                basketballPlayers = (feet, people.timestamp)
             }
             if let pose = cameraPose(at: frame.capturedAt) {
                 // The tracked ball keeps priority; a new one needs 3 detections, near the players.

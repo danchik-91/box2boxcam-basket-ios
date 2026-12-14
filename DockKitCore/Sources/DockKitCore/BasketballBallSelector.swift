@@ -6,7 +6,7 @@ import Foundation
 /// - a ball being tracked keeps priority: the detection nearest to where it should be now wins,
 ///   inside a gate that widens with time, whatever the other detections' confidence;
 /// - a new ball becomes the ball only after `confirmations` consistent detections;
-/// - a new ball is taken near the players on the court when enough of them are known.
+/// - a new ball is taken only near a (moving) player on the court, when the players are known.
 public struct BasketballBallSelector: Sendable {
     public struct Candidate: Sendable {
         public var direction: PitchVector3
@@ -23,10 +23,8 @@ public struct BasketballBallSelector: Sendable {
     public var confirmations = 3
     /// Consecutive confirmation detections may be at most this far apart in time.
     public var confirmationGap = 0.25
-    /// A new ball must be within this azimuth of a player's feet, when at least
-    /// `minimumPlayers` players are known.
+    /// A new ball must be within this azimuth of a player's feet, whenever players are known.
     public var playerRadius = 12 * Double.pi / 180
-    public var minimumPlayers = 3
 
     private struct Angles { var azimuth: Double; var elevation: Double; var time: Double }
     private var track: Angles?
@@ -78,7 +76,9 @@ public struct BasketballBallSelector: Sendable {
         let known = players?.filter(\.isFinite) ?? []
         let eligible = points.indices.filter { i in
             guard let p = points[i] else { return false }
-            guard known.count >= minimumPlayers else { return true }
+            // Players unknown (no analysis): any ball. Known: only near one of them, also when few
+            // are left (12 Dec, 23:00: an empty half, balls by the bench, no player near them).
+            guard players != nil else { return true }
             return known.contains { abs(Self.wrap($0 - p.azimuth)) <= playerRadius }
         }
         if let last = pending.last, time - last.time > confirmationGap { pending = [] }

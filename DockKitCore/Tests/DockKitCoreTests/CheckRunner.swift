@@ -44,6 +44,7 @@ struct CheckRunner {
             ("basketball: set offense around the arc keeps the camera still", checkBasketballSetOffenseStill),
             ("basketball: a false ball just after a switch does not bring the camera back", checkBasketballNoQuickReturn),
             ("basketball: tracked ball keeps priority, new ball confirmed near players", checkBasketballBallSelector),
+            ("basketball: people sitting still (bench) are not players", checkStillPeopleFilter),
             ("basketball: invalid court does not move", checkBasketballInvalidCourt),
             ("basketball: corners frame each half, continuous mode follows", checkBasketballCornersAndContinuous),
             ("goal taps choose the behind-goal or touchline model", checkGoalModelChoice),
