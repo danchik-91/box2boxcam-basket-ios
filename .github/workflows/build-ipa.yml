@@ -39,8 +39,9 @@ jobs:
 
   build:
     needs: models
-    # arm64 macOS runners were stuck in queue (Dec 2026); Intel ones start right away.
-    runs-on: macos-15-intel
+    # 8 Dec 2026 the arm64 queue was stuck and Intel started at once; 14 Dec 2026 the Intel
+    # runner was "not acquired" three times in a row, so back to arm64.
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
