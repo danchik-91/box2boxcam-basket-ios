@@ -320,3 +320,24 @@ func checkMadeBasket() async throws {
     }
     try expectEqual(events, 0)
 }
+
+/// 14 Dec 2026 match 2 (1:08, 2:02, 7:33): the players walked out of the image at midcourt and the
+/// switch came 2-4 s later. Leaving at the midcourt edge switches sooner than an empty half alone.
+func checkBasketballPlayersLeaveAtMidcourt() async throws {
+    func timeToSwitch(exitAt edge: Double) -> Double {
+        var court = Court()
+        _ = court.run(seconds: 3, players: [40, 35, 30, 25, 20].map { $0 * degree }) { _, _ in 30 * degree }
+        let cam = court.camera
+        // Ball gone; the players drift to one edge of the image for 1 s, then leave it.
+        _ = court.run(seconds: 1, players: [0, 2, 4, 6].map { cam + edge + $0 * degree }) { _, _ in nil }
+        let start = court.time
+        while court.policy.half == .left, court.time - start < 6 {
+            _ = court.run(seconds: 1.0 / 30, players: []) { _, _ in nil }
+        }
+        return court.time - start
+    }
+    let middle = timeToSwitch(exitAt: -20 * degree)
+    let baseline = timeToSwitch(exitAt: 18 * degree)
+    try expectTrue(middle < 1.0)
+    try expectTrue(baseline > 1.3 && baseline < 4.0)
+}

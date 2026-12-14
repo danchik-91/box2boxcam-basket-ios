@@ -94,6 +94,15 @@ public struct BasketballHalfPolicy {
     /// `wrongHalfTimeout` seconds after arriving: go back once. If the half it went back to is empty
     /// too (a break), wait at the centre line until players or the ball show which half to take.
     public var wrongHalfTimeout = 4.0
+    /// Players leaving at midcourt (14 Dec 2026: switches on an empty half came 2.7 s after the last
+    /// players left the image, the image showing nobody for 2-4 s). When most of the last players
+    /// seen were on the midcourt side of the image (`exodusEdge` of the field of view from its
+    /// centre) up to `exodusMemory` s ago, the empty half switches after `exodusDelay` s and
+    /// `exodusAfterBallLoss` s without a ball.
+    public var exodusEdge = 0.15
+    public var exodusMemory = 1.5
+    public var exodusDelay = 0.4
+    public var exodusAfterBallLoss = 0.5
     /// A ball that reappears this far (rad) back inside the active half, after a gap, right after it
     /// was leaving the image toward the other half, is another object: the ball left the image.
     public var reappearJump = 10 * Double.pi / 180
@@ -113,6 +122,7 @@ public struct BasketballHalfPolicy {
     private var leavingTowardOther = false
     private var followingTowardMiddle = false
     private var halfSince: Double?
+    private var crowdTowardMiddle: Double?
     private var wentBack = false
     public private(set) var waitingAtCentre = false
 
@@ -122,7 +132,7 @@ public struct BasketballHalfPolicy {
         half = nil; switching = false; lastBall = nil; ballVelocity = 0
         heldTarget = nil; previousRate = 0; previousTime = nil; playersOtherSince = nil; lastSwitchTime = nil; pastCount = 0
         emptySince = nil; sawPlayersOnHalf = false; leavingTowardOther = false; followingTowardMiddle = false
-        halfSince = nil; wentBack = false; waitingAtCentre = false
+        halfSince = nil; wentBack = false; waitingAtCentre = false; crowdTowardMiddle = nil
     }
 
     /// Fixed framing of a half: halfway between the centre line and the hoop when the half fits in
@@ -232,8 +242,13 @@ public struct BasketballHalfPolicy {
             let s = current.sign
             let here = players.filter { $0.isFinite && s * $0 > 0 }.count
             let there = players.filter { $0.isFinite && -s * $0 > 0 }.count
-            let noBall = lastBall.map({ now - $0.time >= emptyHalfAfterBallLoss }) ?? true
+            let exodus = crowdTowardMiddle.map { now - $0 <= exodusMemory } ?? false
+            let noBall = lastBall.map({ now - $0.time >= (exodus ? exodusAfterBallLoss : emptyHalfAfterBallLoss) }) ?? true
             if here >= emptyHalfPlayers {
+                // Where are they in the image: mostly at the midcourt edge?
+                let mine = players.filter { $0.isFinite && s * $0 > 0 }
+                let atEdge = mine.filter { s * ($0 - camera) < -exodusEdge * fieldOfView }.count
+                crowdTowardMiddle = 2 * atEdge > mine.count ? now : nil
                 sawPlayersOnHalf = true; emptySince = nil; wentBack = false; waitingAtCentre = false
             } else if waitingAtCentre {
                 // Waiting at the centre line: players gathering on the other side decide.
@@ -242,8 +257,10 @@ public struct BasketballHalfPolicy {
                 }
             } else if sawPlayersOnHalf, mayChangeHalf, noBall {
                 if let since = emptySince {
-                    if now - since >= emptyHalfDelay {
-                        current = current.other; switching = true; reason = "Active half empty: play is on the other half"
+                    if now - since >= (exodus ? exodusDelay : emptyHalfDelay) {
+                        current = current.other; switching = true
+                        reason = exodus ? "Players left at midcourt: play is on the other half"
+                                        : "Active half empty: play is on the other half"
                     }
                 } else { emptySince = now }
             } else {
@@ -268,7 +285,7 @@ public struct BasketballHalfPolicy {
         if let previous = half, previous != current {
             // A switch decided by play (not the going-back rule) allows one more going back.
             if !reason.hasPrefix("Nobody") { wentBack = false }
-            waitingAtCentre = false; halfSince = now
+            waitingAtCentre = false; halfSince = now; crowdTowardMiddle = nil
             heldTarget = nil; lastSwitchTime = now; pastCount = 0
             emptySince = nil; sawPlayersOnHalf = false; leavingTowardOther = false; playersOtherSince = nil
             followingTowardMiddle = false
