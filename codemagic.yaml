@@ -1,0 +1,44 @@
+# Backup builder (15 Dec 2026: GitHub's macOS runners were "not acquired" for two days).
+# Codemagic's free plan gives about 500 macOS minutes a month; one build takes about 20.
+# Same steps as .github/workflows/build-ipa.yml: models, core checks, unsigned .ipa for Sideloadly.
+workflows:
+  hoopcam-ipa:
+    name: HoopCam unsigned ipa
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+    cache:
+      cache_paths:
+        - $CM_BUILD_DIR/PitchLensDockKit/Models
+    scripts:
+      - name: Fetch and export models
+        script: |
+          if [ -d PitchLensDockKit/Models/PitchLensBasketball.mlpackage ]; then
+            echo "models from cache"; ls PitchLensDockKit/Models
+          else
+            scripts/fetch-models.sh
+          fi
+      - name: Core checks
+        script: swift run --package-path DockKitCore MotorControllerChecks
+      - name: Build app (unsigned)
+        script: |
+          xcodebuild -version
+          xcodebuild -project PitchLensDockKit.xcodeproj \
+            -scheme PitchLensDockKit -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package .ipa
+        script: |
+          mkdir -p Payload
+          cp -R DerivedData/Build/Products/Release-iphoneos/*.app Payload/
+          zip -qry HoopCam.ipa Payload
+    artifacts:
+      - HoopCam.ipa
