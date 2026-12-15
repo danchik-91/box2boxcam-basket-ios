@@ -23,10 +23,13 @@ workflows:
           if [ -d PitchLensDockKit/Models/PitchLensBasketball.mlpackage ]; then
             echo "models from cache"; ls PitchLensDockKit/Models
           else
-            # The pinned torch/numpy need Python 3.12 (the Mac's default python3 is newer).
-            brew list python@3.12 >/dev/null 2>&1 || brew install python@3.12
-            export PYTHON="$(brew --prefix python@3.12)/bin/python3.12"
-            "$PYTHON" --version
+            # The pinned torch/numpy need Python 3.12 (the Mac's default python3 is newer): a
+            # standalone 3.12 from uv, whatever the image has.
+            curl -LsSf https://astral.sh/uv/install.sh | sh
+            export PATH="$HOME/.local/bin:$PATH"
+            uv python install 3.12
+            export PYTHON="$(uv python find 3.12)"
+            echo "Python for the models: $PYTHON"; "$PYTHON" --version; uname -m
             scripts/fetch-models.sh
           fi
       - name: Core checks
