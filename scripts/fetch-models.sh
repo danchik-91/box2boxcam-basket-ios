@@ -12,7 +12,10 @@ mkdir -p "$models"
 "$venv/bin/python" --version
 "$venv/bin/python" -m pip install --quiet --upgrade pip
 # Versions known to export correctly (newer torch breaks coremltools 9.0; numpy 2.5 breaks the export).
-"$venv/bin/pip" install --quiet huggingface_hub "torch==2.7.1" "torchvision==0.22.1" "ultralytics==8.4.153" "coremltools==9.0" "numpy==2.1.3"
+# On macOS ultralytics 8.4.153 excludes numpy 2.0-2.3.4, so numpy 1.26.4 there (Codemagic, 16 Dec 2026).
+numpy_pin="numpy==2.1.3"
+if [ "$(uname -s)" = "Darwin" ]; then numpy_pin="numpy==1.26.4"; fi
+"$venv/bin/pip" install --quiet huggingface_hub "torch==2.7.1" "torchvision==0.22.1" "ultralytics==8.4.153" "coremltools==9.0" "$numpy_pin"
 
 "$venv/bin/python" - "$models" <<'PY'
 import shutil, sys
