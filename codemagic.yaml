@@ -23,6 +23,10 @@ workflows:
           if [ -d PitchLensDockKit/Models/PitchLensBasketball.mlpackage ]; then
             echo "models from cache"; ls PitchLensDockKit/Models
           else
+            # The pinned torch/numpy need Python 3.12 (the Mac's default python3 is newer).
+            brew list python@3.12 >/dev/null 2>&1 || brew install python@3.12
+            export PYTHON="$(brew --prefix python@3.12)/bin/python3.12"
+            "$PYTHON" --version
             scripts/fetch-models.sh
           fi
       - name: Core checks

@@ -7,7 +7,8 @@ models="$root/PitchLensDockKit/Models"
 venv="$root/.venv-models"
 mkdir -p "$models"
 
-python3 -m venv "$venv"
+# PYTHON: a Python 3.12 when the default python3 is newer than torch 2.7.1 supports (Codemagic).
+"${PYTHON:-python3}" -m venv "$venv"
 # Versions known to export correctly (newer torch breaks coremltools 9.0; numpy 2.5 breaks the export).
 "$venv/bin/pip" install --quiet huggingface_hub "torch==2.7.1" "torchvision==0.22.1" "ultralytics==8.4.153" "coremltools==9.0" "numpy==2.1.3"
 
