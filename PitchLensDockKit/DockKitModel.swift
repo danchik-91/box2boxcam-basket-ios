@@ -302,7 +302,7 @@ final class DockKitModel: ObservableObject {
     /// Basketball: best ball proposal on the court, straight from the detector (9 Dec 2026: going
     /// through the football mixer, the ball weight stayed at 0 % and the half never changed).
     private var basketballBall: (point: HybridVector, confidence: Double, time: Double)?
-    private var basketballPlayers: (feet: [HybridVector], time: Double)?
+    private var basketballPlayers: (feet: [HybridVector], time: Double, movers: [HybridVector]?)?
     private var basketballStillBalls = WorldStaticBallFilter()
     private var basketballSelector = BasketballBallSelector()
     private var basketballStillPeople = StillPeopleFilter()
@@ -746,12 +746,15 @@ final class DockKitModel: ObservableObject {
                     return ankles.isEmpty ? person.foot : ankles.map(\.point).reduce(.zero, +) / Double(ankles.count)
                 }
                 // Substitutes, coaches and the scorer's table sit still: they are not players.
+                var movers: [HybridVector]?
                 if let court = pitchCalibration, let pose = cameraPose(at: people.timestamp) {
                     let moving = basketballStillPeople.update(feet.map { PitchCalibration.ground(pose.ray($0)) },
                         time: people.timestamp, unitsPerMetre: court.halfLength / 12.425)
+                    let confirmed = basketballStillPeople.confirmedMoving
+                    if confirmed.count == feet.count { movers = zip(feet, confirmed).filter { $0.1 }.map { $0.0 } }
                     feet = zip(feet, moving).filter { $0.1 }.map { $0.0 }
                 }
-                basketballPlayers = (feet, people.timestamp)
+                basketballPlayers = (feet, people.timestamp, movers)
             }
             // Made baskets (log only, first try): ball above the rim, then in or under the hoop.
             if calibrationStep == .idle, let basket = madeBaskets.update(hoops: frame.hoops, balls: balls, time: frame.capturedAt) {
@@ -766,7 +769,8 @@ final class DockKitModel: ObservableObject {
                     players = seen.feet.map { playersPose.ray($0).azimuth }
                 }
                 let chosen = basketballSelector.update(balls.map {
-                    BasketballBallSelector.Candidate(direction: pose.ray(HybridVector($0.x, $0.y)), confidence: $0.confidence)
+                    BasketballBallSelector.Candidate(direction: pose.ray(HybridVector($0.x, $0.y)), confidence: $0.confidence,
+                                                     size: $0.width)
                 }, players: players, time: frame.capturedAt)
                 if let chosen {
                     let best = balls[chosen]
@@ -1393,15 +1397,17 @@ final class DockKitModel: ObservableObject {
                 ball = (court.relativeAzimuth(framePose.ray(seen.point).azimuth), seen.time)
             }
             var players: [Double]?
+            var movers: [Double]?
             if let seen = basketballPlayers, now - seen.time <= 0.6, let framePose = cameraPose(at: seen.time) {
                 players = seen.feet.map { court.relativeAzimuth(framePose.ray($0).azimuth) }
+                movers = seen.movers?.map { court.relativeAzimuth(framePose.ray($0).azimuth) }
             }
             let leftHoop = court.relativeAzimuth(court.leftAzimuth), rightHoop = court.relativeAzimuth(court.rightAzimuth)
             basketballPolicy.leftCorner = courtCorners.map { court.relativeAzimuth($0.left) }
             basketballPolicy.rightCorner = courtCorners.map { court.relativeAzimuth($0.right) }
             let cameraAzimuth = court.relativeAzimuth(axis.azimuth)
             let output = basketballPolicy.update(camera: cameraAzimuth, fieldOfView: fieldOfView,
-                leftHoop: leftHoop, rightHoop: rightHoop, ball: ball, players: players, now: now)
+                leftHoop: leftHoop, rightHoop: rightHoop, ball: ball, players: players, movers: movers, now: now)
             // No pan beyond the outermost hoop or corner (plus 4°). Turning left raises the azimuth;
             // a left command is −yawSign (see calibratedYaw).
             let margin = 4 * Double.pi / 180

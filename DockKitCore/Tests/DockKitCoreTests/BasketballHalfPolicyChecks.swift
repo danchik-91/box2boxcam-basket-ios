@@ -387,3 +387,98 @@ func checkCourtCornerSnapper() async throws {
     try expectTrue(snapper.snap(rgb: single, width: size, height: size, tapX: 48, tapY: 48) == nil)
     try expectTrue(snapper.snap(rgb: patch { _, _ in nil }, width: size, height: size, tapX: 48, tapY: 48) == nil)
 }
+
+/// 16 Dec 2026 training, 3:25: the ball by the left wall, then another ball 0.25-0.45 s later much
+/// nearer the centre: one jump is no pass. A real pass is seen in flight over several frames.
+func checkBasketballFastPassNeedsFlight() async throws {
+    var court = Court()
+    _ = court.run(seconds: 2) { _, _ in 40 * degree }
+    _ = court.run(seconds: 0.2) { _, _ in nil }   // 0.23 s between the two sightings: 2.5 rad/s
+    _ = court.run(seconds: 1) { _, _ in 7 * degree }
+    try expectEqual(court.policy.half, .left)
+    // The same jump seen in flight (3 sightings 1/30 s apart, then lost) is a pass.
+    var c2 = Court()
+    _ = c2.run(seconds: 2) { _, _ in 28 * degree }
+    var ballAt = 28 * degree
+    _ = c2.run(seconds: 0.1) { _, _ in ballAt -= 3 * degree; return ballAt }
+    _ = c2.run(seconds: 0.5) { _, _ in nil }
+    try expectEqual(c2.policy.half, .right)
+}
+
+/// 16 Dec 2026 training, 3:26: after a false switch to the empty right half, two people standing by
+/// the wall there (new, so not yet "still") must not keep the camera there.
+func checkBasketballStandersDoNotHoldHalf() async throws {
+    func run(movers: [Double]) -> (Court, Double?) {
+        var court = Court()
+        let leftPlayers = [40, 35, 30, 25, 20].map { $0 * degree }
+        for _ in 0..<90 {
+            court.time += 1.0 / 30
+            let out = court.policy.update(camera: court.camera, fieldOfView: court.fov, leftHoop: court.left, rightHoop: court.right,
+                                          ball: (30 * degree, court.time), players: leftPlayers, movers: leftPlayers, now: court.time)
+            court.camera += out.rate / 30
+        }
+        // False switch: the ball darts to the midcourt edge and is lost.
+        var ballAt = 30 * degree
+        for _ in 0..<15 {
+            court.time += 1.0 / 30; ballAt -= 2 * degree
+            let b: (Double, Double)? = ballAt > court.camera - 27 * degree ? (ballAt, court.time) : nil
+            let out = court.policy.update(camera: court.camera, fieldOfView: court.fov, leftHoop: court.left, rightHoop: court.right,
+                                          ball: b, players: leftPlayers, movers: leftPlayers, now: court.time)
+            court.camera += out.rate / 30
+        }
+        let standers = [-42, -46].map { $0 * degree }
+        var back: Double?
+        let start = court.time
+        for _ in 0..<(12 * 30) {
+            court.time += 1.0 / 30
+            let visible = standers.filter { abs($0 - court.camera) < court.fov / 2 }
+            let out = court.policy.update(camera: court.camera, fieldOfView: court.fov, leftHoop: court.left, rightHoop: court.right,
+                                          ball: nil, players: visible, movers: movers.filter { abs($0 - court.camera) < court.fov / 2 },
+                                          now: court.time)
+            court.camera += out.rate / 30
+            if back == nil, court.policy.half == .left, court.time - start > 0.5 { back = court.time - start }
+        }
+        return (court, back)
+    }
+    let (_, standing) = run(movers: [])
+    try expectTrue(standing != nil && standing! < 6.5)
+    // Two people running there: that is play, the camera stays.
+    let (moving, back) = run(movers: [-42, -46].map { $0 * degree })
+    try expectEqual(back, nil)
+    try expectEqual(moving.policy.half, .right)
+}
+
+/// 16 Dec 2026 training, 2:31: the dribbled ball (34-42 px) passed in front of spare balls by the far
+/// wall (13-17 px) in the same direction; the track must not jump onto them.
+func checkBasketballSelectorKeepsSize() async throws {
+    var selector = BasketballBallSelector()
+    typealias C = BasketballBallSelector.Candidate
+    var t = 0.0, chosen: Int?
+    for i in 0..<10 {
+        t += 1.0 / 30
+        chosen = selector.update([C(direction: dir(10 - Double(i) * 0.3), confidence: 0.8, size: 0.02)], players: nil, time: t)
+    }
+    try expectEqual(chosen, 0)
+    // The real ball is missed for a few frames; a small far ball sits right where it was.
+    for _ in 0..<4 {
+        t += 1.0 / 30
+        try expectEqual(selector.update([C(direction: dir(7.2, -4.5), confidence: 0.7, size: 0.007)], players: nil, time: t), nil)
+    }
+    // The real ball shows up again further on: it is the ball, not the small one.
+    t += 1.0 / 30
+    chosen = selector.update([C(direction: dir(7.2, -4.5), confidence: 0.7, size: 0.007),
+                              C(direction: dir(5.5), confidence: 0.5, size: 0.024)], players: nil, time: t)
+    try expectEqual(chosen, 1)
+}
+
+/// New people: a runner is confirmed moving within a second, a person standing is not.
+func checkStillPeopleConfirmedMoving() async throws {
+    var filter = StillPeopleFilter()
+    let k = 0.7
+    var t = 0.0
+    for i in 0..<8 {   // 0.8 s at 10 Hz
+        t += 0.1
+        _ = filter.update([HybridVector(5, 12), HybridVector(-3 + Double(i) * 0.4 * k, 6)], time: t, unitsPerMetre: k)
+    }
+    try expectEqual(filter.confirmedMoving, [false, true])
+}
