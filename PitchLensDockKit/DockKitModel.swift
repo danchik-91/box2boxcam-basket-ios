@@ -1346,8 +1346,43 @@ final class DockKitModel: ObservableObject {
         }
     }
 
+    /// Tilt hold (16 Dec 2026 test: the app commanded no tilt, yet the camera dipped from −6° to
+    /// −14° toward the right half and after fast turns — a stand not quite level, plus the gimbal
+    /// sagging). Keeps the camera at the tilt framed on the centre line, by the phone's attitude.
+    /// A tilt that runs away from the target (wrong pitch sign) turns the hold off for the session.
+    private var tiltHoldDisabled = false
+    private var tiltRunaway: (error: Double, since: Double)?
+    private func tiltHoldRate(axis: PitchVector3, panning: Bool) -> Double {
+        guard !tiltHoldDisabled else { return 0 }
+        let elevation = asin(max(-1, min(1, axis.z / max(1e-9, axis.length))))
+        guard elevation.isFinite else { return 0 }
+        // Court marked before this feature: the tilt at the first tracked moment becomes the framing.
+        if UserDefaults.standard.object(forKey: "courtFramingElevation") == nil, abs(elevation) < 0.6 {
+            framingElevation = elevation
+            appendLog(String(format: "Tilt hold: framing taken from the current tilt (%.0f°).", elevation * 180 / .pi))
+        }
+        let error = framingElevation - elevation
+        let deadZone = 1.5 * Double.pi / 180
+        guard abs(error) > deadZone else { tiltRunaway = nil; return 0 }
+        let now = ProcessInfo.processInfo.systemUptime
+        // A fast pan dips the gimbal by itself: judge the hold only while the pan is calm.
+        if panning { tiltRunaway = nil }
+        else if let r = tiltRunaway {
+            if abs(error) > r.error + 4 * Double.pi / 180 {
+                tiltHoldDisabled = true
+                appendLog("Tilt hold moved the wrong way; turned off until the app restarts.")
+                return 0
+            }
+            if now - r.since > 3 { tiltRunaway = (abs(error), now) }
+        } else { tiltRunaway = (abs(error), now) }
+        let pitchSign = invertPitch ? -1.0 : 1.0
+        // Up is a negative pitch command (see move(.up)); gentle, so it never looks like a move.
+        let tilt = max(-0.15, min(0.15, 1.5 * error))
+        return -pitchSign * tilt
+    }
+
     /// Basketball: fixed view of the active half, pan toward midcourt only, jump on a fast pass
-    /// (BasketballHalfPolicy). Tilt stays where it is. Needs the court (both hoops marked).
+    /// (BasketballHalfPolicy). Tilt held at the centre-line framing (tiltHoldRate). Needs the court (both hoops marked).
     private func basketballTick(now: TimeInterval) {
         let yawSign = invertYaw ? -1.0 : 1.0
         var velocity = MotorVelocity.zero
@@ -1374,7 +1409,7 @@ final class DockKitModel: ObservableObject {
             let lower = min(rightHoop, basketballPolicy.rightCorner ?? rightHoop) - margin
             let rate = AngleLimits.clamp(velocity: output.rate, position: cameraAzimuth, lower: lower, upper: upper)
             let cap = MotorController.maximumRate
-            velocity = MotorVelocity(pitch: 0, yaw: max(-cap, min(cap, -yawSign * rate)))
+            velocity = MotorVelocity(pitch: tiltHoldRate(axis: axis, panning: abs(rate) > 0.2), yaw: max(-cap, min(cap, -yawSign * rate)))
             followMessage = (output.half == .left ? "Left half · " : "Right half · ") + output.reason
             if output.reason != lastBasketballReason || now - lastBasketballLog >= 5 {
                 lastBasketballReason = output.reason; lastBasketballLog = now
