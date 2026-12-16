@@ -25,7 +25,7 @@ struct RecordingScreen: View {
         GeometryReader { geometry in
             let landscape = geometry.size.width > geometry.size.height
             ZStack {
-                LivePreviewLayer(model: model, diagnosticTop: landscape ? 74 : 132)
+                LivePreviewLayer(model: model, diagnosticTop: landscape ? 74 : 132, hideDiagnostics: calibrating)
                     // Basketball: swipe the image to turn the gimbal (the image follows the finger), while
                     // marking the court and whenever tracking is off (14 Dec 2026, Danil).
                     .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in

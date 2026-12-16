@@ -101,11 +101,11 @@ final class DockKitModel: ObservableObject {
     private var pitchRevealStart: Double?
     private var calibrationWaitTask: Task<Void, Never>?
     /// Basketball calibration (Danil, 9 Dec 2026): the user lines up the centre line, the gimbal then
-    /// turns 45° to each side for the hoop and corner taps, and comes back to the centre.
+    /// turns 50° (45° until 16 Dec 2026, too short for Danil's gyms) to each side for the hoop and corner taps, and comes back to the centre.
     private var centerLineAzimuth: Double?
     private var turnTask: Task<Void, Never>?
     @Published private(set) var isTurningCamera = false
-    static let calibrationTurn = 45 * Double.pi / 180
+    static let calibrationTurn = 50 * Double.pi / 180
     private var pitchLinesTask: Task<Void, Never>?
     private var pitchFilterCounts = (kept: 0, removed: 0)
     /// The accepted pitch removed nearly every player for 10 s: it is still drawn but no longer filters.
@@ -302,7 +302,7 @@ final class DockKitModel: ObservableObject {
     /// Basketball: best ball proposal on the court, straight from the detector (9 Dec 2026: going
     /// through the football mixer, the ball weight stayed at 0 % and the half never changed).
     private var basketballBall: (point: HybridVector, confidence: Double, time: Double)?
-    private var basketballPlayers: (feet: [HybridVector], time: Double)?
+    private var basketballPlayers: (feet: [HybridVector], time: Double, movers: [HybridVector]?)?
     private var basketballStillBalls = WorldStaticBallFilter()
     private var basketballSelector = BasketballBallSelector()
     private var basketballStillPeople = StillPeopleFilter()
@@ -746,12 +746,15 @@ final class DockKitModel: ObservableObject {
                     return ankles.isEmpty ? person.foot : ankles.map(\.point).reduce(.zero, +) / Double(ankles.count)
                 }
                 // Substitutes, coaches and the scorer's table sit still: they are not players.
+                var movers: [HybridVector]?
                 if let court = pitchCalibration, let pose = cameraPose(at: people.timestamp) {
                     let moving = basketballStillPeople.update(feet.map { PitchCalibration.ground(pose.ray($0)) },
                         time: people.timestamp, unitsPerMetre: court.halfLength / 12.425)
+                    let confirmed = basketballStillPeople.confirmedMoving
+                    if confirmed.count == feet.count { movers = zip(feet, confirmed).filter { $0.1 }.map { $0.0 } }
                     feet = zip(feet, moving).filter { $0.1 }.map { $0.0 }
                 }
-                basketballPlayers = (feet, people.timestamp)
+                basketballPlayers = (feet, people.timestamp, movers)
             }
             // Made baskets (log only, first try): ball above the rim, then in or under the hoop.
             if calibrationStep == .idle, let basket = madeBaskets.update(hoops: frame.hoops, balls: balls, time: frame.capturedAt) {
@@ -766,7 +769,8 @@ final class DockKitModel: ObservableObject {
                     players = seen.feet.map { playersPose.ray($0).azimuth }
                 }
                 let chosen = basketballSelector.update(balls.map {
-                    BasketballBallSelector.Candidate(direction: pose.ray(HybridVector($0.x, $0.y)), confidence: $0.confidence)
+                    BasketballBallSelector.Candidate(direction: pose.ray(HybridVector($0.x, $0.y)), confidence: $0.confidence,
+                                                     size: $0.width)
                 }, players: players, time: frame.capturedAt)
                 if let chosen {
                     let best = balls[chosen]
@@ -1346,8 +1350,43 @@ final class DockKitModel: ObservableObject {
         }
     }
 
+    /// Tilt hold (16 Dec 2026 test: the app commanded no tilt, yet the camera dipped from −6° to
+    /// −14° toward the right half and after fast turns — a stand not quite level, plus the gimbal
+    /// sagging). Keeps the camera at the tilt framed on the centre line, by the phone's attitude.
+    /// A tilt that runs away from the target (wrong pitch sign) turns the hold off for the session.
+    private var tiltHoldDisabled = false
+    private var tiltRunaway: (error: Double, since: Double)?
+    private func tiltHoldRate(axis: PitchVector3, panning: Bool) -> Double {
+        guard !tiltHoldDisabled else { return 0 }
+        let elevation = asin(max(-1, min(1, axis.z / max(1e-9, axis.length))))
+        guard elevation.isFinite else { return 0 }
+        // Court marked before this feature: the tilt at the first tracked moment becomes the framing.
+        if UserDefaults.standard.object(forKey: "courtFramingElevation") == nil, abs(elevation) < 0.6 {
+            framingElevation = elevation
+            appendLog(String(format: "Tilt hold: framing taken from the current tilt (%.0f°).", elevation * 180 / .pi))
+        }
+        let error = framingElevation - elevation
+        let deadZone = 1.5 * Double.pi / 180
+        guard abs(error) > deadZone else { tiltRunaway = nil; return 0 }
+        let now = ProcessInfo.processInfo.systemUptime
+        // A fast pan dips the gimbal by itself: judge the hold only while the pan is calm.
+        if panning { tiltRunaway = nil }
+        else if let r = tiltRunaway {
+            if abs(error) > r.error + 4 * Double.pi / 180 {
+                tiltHoldDisabled = true
+                appendLog("Tilt hold moved the wrong way; turned off until the app restarts.")
+                return 0
+            }
+            if now - r.since > 3 { tiltRunaway = (abs(error), now) }
+        } else { tiltRunaway = (abs(error), now) }
+        let pitchSign = invertPitch ? -1.0 : 1.0
+        // Up is a negative pitch command (see move(.up)); gentle, so it never looks like a move.
+        let tilt = max(-0.15, min(0.15, 1.5 * error))
+        return -pitchSign * tilt
+    }
+
     /// Basketball: fixed view of the active half, pan toward midcourt only, jump on a fast pass
-    /// (BasketballHalfPolicy). Tilt stays where it is. Needs the court (both hoops marked).
+    /// (BasketballHalfPolicy). Tilt held at the centre-line framing (tiltHoldRate). Needs the court (both hoops marked).
     private func basketballTick(now: TimeInterval) {
         let yawSign = invertYaw ? -1.0 : 1.0
         var velocity = MotorVelocity.zero
@@ -1358,15 +1397,17 @@ final class DockKitModel: ObservableObject {
                 ball = (court.relativeAzimuth(framePose.ray(seen.point).azimuth), seen.time)
             }
             var players: [Double]?
+            var movers: [Double]?
             if let seen = basketballPlayers, now - seen.time <= 0.6, let framePose = cameraPose(at: seen.time) {
                 players = seen.feet.map { court.relativeAzimuth(framePose.ray($0).azimuth) }
+                movers = seen.movers?.map { court.relativeAzimuth(framePose.ray($0).azimuth) }
             }
             let leftHoop = court.relativeAzimuth(court.leftAzimuth), rightHoop = court.relativeAzimuth(court.rightAzimuth)
             basketballPolicy.leftCorner = courtCorners.map { court.relativeAzimuth($0.left) }
             basketballPolicy.rightCorner = courtCorners.map { court.relativeAzimuth($0.right) }
             let cameraAzimuth = court.relativeAzimuth(axis.azimuth)
             let output = basketballPolicy.update(camera: cameraAzimuth, fieldOfView: fieldOfView,
-                leftHoop: leftHoop, rightHoop: rightHoop, ball: ball, players: players, now: now)
+                leftHoop: leftHoop, rightHoop: rightHoop, ball: ball, players: players, movers: movers, now: now)
             // No pan beyond the outermost hoop or corner (plus 4°). Turning left raises the azimuth;
             // a left command is −yawSign (see calibratedYaw).
             let margin = 4 * Double.pi / 180
@@ -1374,7 +1415,7 @@ final class DockKitModel: ObservableObject {
             let lower = min(rightHoop, basketballPolicy.rightCorner ?? rightHoop) - margin
             let rate = AngleLimits.clamp(velocity: output.rate, position: cameraAzimuth, lower: lower, upper: upper)
             let cap = MotorController.maximumRate
-            velocity = MotorVelocity(pitch: 0, yaw: max(-cap, min(cap, -yawSign * rate)))
+            velocity = MotorVelocity(pitch: tiltHoldRate(axis: axis, panning: abs(rate) > 0.2), yaw: max(-cap, min(cap, -yawSign * rate)))
             followMessage = (output.half == .left ? "Left half · " : "Right half · ") + output.reason
             if output.reason != lastBasketballReason || now - lastBasketballLog >= 5 {
                 lastBasketballReason = output.reason; lastBasketballLog = now
@@ -1485,6 +1526,29 @@ final class DockKitModel: ObservableObject {
         controller = newController
         newController.prepareManualControl()
         observeMotion(accessory, token: connectionEpoch)
+        levelCameraOnConnect()
+    }
+
+    /// Tilt kept from the last court marking (radians, positive up); level (0) before any marking.
+    private var framingElevation: Double {
+        get { UserDefaults.standard.object(forKey: "courtFramingElevation") as? Double ?? 0 }
+        set { UserDefaults.standard.set(newValue, forKey: "courtFramingElevation") }
+    }
+
+    /// 16 Dec 2026 (Danil): at every start the phone pointed up or down. Once the gimbal is
+    /// connected and idle, tilt the camera to the framing of the last court marking (level if none),
+    /// using the phone's attitude; the pan stays where it is.
+    private func levelCameraOnConnect() {
+        Task { [weak self] in
+            // Attitude and motors need a moment after connecting.
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            guard let self, !self.isFollowing, self.calibrationStep == .idle, !self.isTurningCamera,
+                  let axis = self.attitude.axis() else { return }
+            let elevation = self.framingElevation
+            self.appendLog(String(format: "Gimbal connected: camera tilted to %.0f° (level %@).", elevation * 180 / .pi,
+                                  self.pitchCalibration == nil ? "before marking" : "of the last court marking"))
+            self.turnCamera(to: axis.azimuth, elevation: elevation, then: nil)
+        }
     }
 
     private func detach() async {
@@ -1771,7 +1835,7 @@ extension DockKitModel {
     func parkOnCentreLine(_ reason: String = "Delayed start") {
         if isFollowing { stop(message: reason + ": camera on the centre line") }
         if let court = pitchCalibration {
-            turnCamera(to: court.centerAzimuth, then: nil)
+            turnCamera(to: court.centerAzimuth, elevation: framingElevation, then: nil)
             appendLog(reason + ": camera turned to the centre line, tracking off.")
         }
     }
@@ -1957,6 +2021,10 @@ extension DockKitModel {
             return
         }
         centerLineAzimuth = axis.azimuth
+        // The tilt the centre line was framed with: restored on the centre line and when the gimbal
+        // connects next time.
+        let elevation = asin(max(-1, min(1, axis.z / max(1e-9, axis.length))))
+        if elevation.isFinite, abs(elevation) < 0.6 { framingElevation = elevation }
         calibrationStep = .leftGoal
         calibrationMessage = "Centre line marked. Turning left…"
         appendLog(String(format: "Court calibration: centre line at azimuth %.1f°.", axis.azimuth * 180 / .pi))

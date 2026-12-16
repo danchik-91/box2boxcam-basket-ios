@@ -56,6 +56,15 @@ public struct BasketballHalfPolicy {
     public var crossFraction = 0.06
     /// Ball speed (in halves per second) toward the other half that counts as a fast pass.
     public var fastPassHalvesPerSecond = 1.1
+    /// A fast pass needs the ball seen in flight this many times in a row, each step at most
+    /// `flightStepGap` s apart and toward the other half (16 Dec 2026, 3:25: one jump from a ball by
+    /// the left wall to another ball 0.43 s later looked like a pass and turned the camera away).
+    public var fastPassSightings = 3
+    public var flightStepGap = 0.25
+    /// A half counts as having had play on it once this many moving players (`movers`) stayed on it
+    /// for `activeHalfConfirm` s (16 Dec 2026, 3:26: two people standing by the wall on the right,
+    /// new to the still-people filter, blocked the going back for 10 s).
+    public var activeHalfConfirm = 1.0
     /// A ball older than this is not used; a lost ball keeps the framing that long before the preset.
     public var maximumBallAge = 0.3
     public var lostBallHold = 1.5
@@ -111,6 +120,8 @@ public struct BasketballHalfPolicy {
     public private(set) var switching = false
     private var lastBall: (azimuth: Double, time: Double)?
     private var ballVelocity = 0.0
+    private var flightSteps = 0
+    private var activeSince: Double?
     private var heldTarget: (value: Double, time: Double)?
     private var previousRate = 0.0
     private var previousTime: Double?
@@ -129,7 +140,7 @@ public struct BasketballHalfPolicy {
     public init() {}
 
     public mutating func reset() {
-        half = nil; switching = false; lastBall = nil; ballVelocity = 0
+        half = nil; switching = false; lastBall = nil; ballVelocity = 0; flightSteps = 0; activeSince = nil
         heldTarget = nil; previousRate = 0; previousTime = nil; playersOtherSince = nil; lastSwitchTime = nil; pastCount = 0
         emptySince = nil; sawPlayersOnHalf = false; leavingTowardOther = false; followingTowardMiddle = false
         halfSince = nil; wentBack = false; waitingAtCentre = false; crowdTowardMiddle = nil
@@ -154,8 +165,10 @@ public struct BasketballHalfPolicy {
     ///   - leftHoop, rightHoop: relative azimuths of the hoops (left positive, right negative).
     ///   - ball: relative azimuth of the ball and the time it was seen, when the ball is known.
     ///   - players: relative azimuths of the players on the court in the latest analysis, if any.
+    ///   - movers: those of them seen moving (not only too new to tell); nil: all players count.
     public mutating func update(camera: Double, fieldOfView: Double, leftHoop: Double, rightHoop: Double,
-                                ball: (azimuth: Double, time: Double)?, players: [Double]? = nil, now: Double) -> Output {
+                                ball: (azimuth: Double, time: Double)?, players: [Double]? = nil,
+                                movers: [Double]? = nil, now: Double) -> Output {
         guard camera.isFinite, fieldOfView.isFinite, fieldOfView > 0, leftHoop.isFinite, rightHoop.isFinite,
               leftHoop > 0, rightHoop < 0, now.isFinite else {
             previousRate = 0; previousTime = now
@@ -179,6 +192,8 @@ public struct BasketballHalfPolicy {
                 if dt < 0.5, abs(measured) <= maximumBallSpeed {
                     ballVelocity = 0.6 * ballVelocity + 0.4 * measured
                 } else { ballVelocity = 0 }
+                flightSteps = dt <= flightStepGap && abs(measured) <= maximumBallSpeed && -s * measured > 0
+                    ? flightSteps + 1 : 0
             }
             if lastBall == nil || ball.time > lastBall!.time { lastBall = (ball.azimuth, ball.time) }
             freshBall = ball.azimuth
@@ -190,6 +205,7 @@ public struct BasketballHalfPolicy {
             let s = current.sign
             let past = -s * b  // how far the ball is on the other side of the centre line
             let fastTowardOther = -s * ballVelocity > fastPassHalvesPerSecond * span(current.other)
+                && flightSteps >= fastPassSightings - 1
             pastCount = past > crossFraction * span(current.other) ? pastCount + 1 : 0
             if half == nil {
                 current = b >= 0 ? .left : .right
@@ -240,19 +256,26 @@ public struct BasketballHalfPolicy {
         // no ball in view. Not after a switch onto an empty half (time-out), so it cannot ping-pong.
         if let players, half != nil, reason.isEmpty, current == half {
             let s = current.sign
-            let here = players.filter { $0.isFinite && s * $0 > 0 }.count
-            let there = players.filter { $0.isFinite && -s * $0 > 0 }.count
+            let mine = players.filter { $0.isFinite && s * $0 > 0 }
+            let here = mine.count
+            let active = (movers ?? players).filter(\.isFinite)
+            let movingHere = active.filter { s * $0 > 0 }.count
+            let movingThere = active.filter { -s * $0 > 0 }.count
             let exodus = crowdTowardMiddle.map { now - $0 <= exodusMemory } ?? false
             let noBall = lastBall.map({ now - $0.time >= (exodus ? exodusAfterBallLoss : emptyHalfAfterBallLoss) }) ?? true
-            if here >= emptyHalfPlayers {
+            // Play on this half: enough moving players, for a moment (not people standing by the wall).
+            if movingHere >= emptyHalfPlayers { activeSince = activeSince ?? now } else { activeSince = nil }
+            if let since = activeSince, now - since >= activeHalfConfirm {
+                sawPlayersOnHalf = true; wentBack = false; waitingAtCentre = false
+            }
+            if here >= emptyHalfPlayers, sawPlayersOnHalf {
                 // Where are they in the image: mostly at the midcourt edge?
-                let mine = players.filter { $0.isFinite && s * $0 > 0 }
                 let atEdge = mine.filter { s * ($0 - camera) < -exodusEdge * fieldOfView }.count
                 crowdTowardMiddle = 2 * atEdge > mine.count ? now : nil
-                sawPlayersOnHalf = true; emptySince = nil; wentBack = false; waitingAtCentre = false
+                emptySince = nil
             } else if waitingAtCentre {
                 // Waiting at the centre line: players gathering on the other side decide.
-                if there >= emptyHalfPlayers {
+                if movingThere >= emptyHalfPlayers {
                     current = current.other; switching = true; reason = "Players on this half"
                 }
             } else if sawPlayersOnHalf, mayChangeHalf, noBall {
@@ -288,7 +311,7 @@ public struct BasketballHalfPolicy {
             waitingAtCentre = false; halfSince = now; crowdTowardMiddle = nil
             heldTarget = nil; lastSwitchTime = now; pastCount = 0
             emptySince = nil; sawPlayersOnHalf = false; leavingTowardOther = false; playersOtherSince = nil
-            followingTowardMiddle = false
+            followingTowardMiddle = false; flightSteps = 0; activeSince = nil
         }
         half = current
 

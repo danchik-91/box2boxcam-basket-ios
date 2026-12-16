@@ -22,9 +22,13 @@ public struct StillPeopleFilter: Sendable {
         var lastTime: TimeInterval { samples[samples.count - 1].time }
     }
     private var tracks: [Track] = []
+    /// For each person of the last `update`: seen moving (by `movement`), however new. People too
+    /// new to tell count as moving in `update` but not here (16 Dec 2026, 3:26: two people standing
+    /// by the wall, new after a turn, were taken as play on that half).
+    public private(set) var confirmedMoving: [Bool] = []
 
     public init() {}
-    public mutating func reset() { tracks = [] }
+    public mutating func reset() { tracks = []; confirmedMoving = [] }
 
     /// - Parameters:
     ///   - feet: floor points (ground units), nil when unknown (counted as moving).
@@ -37,8 +41,10 @@ public struct StillPeopleFilter: Sendable {
         let radius = matchRadius * unitsPerMetre, threshold = movement * unitsPerMetre
         var used = Set<Int>()
         var result: [Bool] = []
+        var confirmed: [Bool] = []
+        defer { confirmedMoving = confirmed }
         for foot in feet {
-            guard let foot, foot.finite else { result.append(true); continue }
+            guard let foot, foot.finite else { result.append(true); confirmed.append(false); continue }
             let match = tracks.indices.filter { !used.contains($0) && (tracks[$0].last - foot).length <= radius }
                 .min { (tracks[$0].last - foot).length < (tracks[$1].last - foot).length }
             let index: Int
@@ -52,6 +58,7 @@ public struct StillPeopleFilter: Sendable {
             used.insert(index)
             tracks[index].samples.removeAll { time - $0.time > window + 0.5 }
             let samples = tracks[index].samples
+            confirmed.append((samples.map { ($0.point - foot).length }.max() ?? 0) > threshold)
             guard let first = samples.first, time - first.time >= window * 0.9 else { result.append(true); continue }
             let recent = samples.filter { time - $0.time <= window }
             let spread = recent.map { ($0.point - foot).length }.max() ?? 0
