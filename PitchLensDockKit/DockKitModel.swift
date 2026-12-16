@@ -101,11 +101,11 @@ final class DockKitModel: ObservableObject {
     private var pitchRevealStart: Double?
     private var calibrationWaitTask: Task<Void, Never>?
     /// Basketball calibration (Danil, 9 Dec 2026): the user lines up the centre line, the gimbal then
-    /// turns 45° to each side for the hoop and corner taps, and comes back to the centre.
+    /// turns 50° (45° until 16 Dec 2026, too short for Danil's gyms) to each side for the hoop and corner taps, and comes back to the centre.
     private var centerLineAzimuth: Double?
     private var turnTask: Task<Void, Never>?
     @Published private(set) var isTurningCamera = false
-    static let calibrationTurn = 45 * Double.pi / 180
+    static let calibrationTurn = 50 * Double.pi / 180
     private var pitchLinesTask: Task<Void, Never>?
     private var pitchFilterCounts = (kept: 0, removed: 0)
     /// The accepted pitch removed nearly every player for 10 s: it is still drawn but no longer filters.

@@ -262,6 +262,8 @@ struct LivePreviewLayer: View {
     @ObservedObject var model: DockKitModel
     /// Distance from the top safe edge, below the HUD's top rows.
     var diagnosticTop: CGFloat
+    /// Hidden while the court is being marked (Danil, 16 Dec 2026: it covered the image).
+    var hideDiagnostics = false
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -277,17 +279,19 @@ struct LivePreviewLayer: View {
                 showDecision: model.showDecisionTarget, zoomFactor: model.camera.zoomFactor,
                 onZoom: model.zoomCamera, pitchLines: model.pitchLines)
                 .ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 4) {
-                Text(String(format: "×%.1f", model.camera.zoomFactor * (model.camera.isUltraWide ? 0.5 : 1))).plLabel(11, tracking: 0.1)
-                if model.showDecisionTarget {
-                    Text(visualDiagnostic).font(.caption2.monospacedDigit()).lineLimit(2)
+            if !hideDiagnostics {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(String(format: "×%.1f", model.camera.zoomFactor * (model.camera.isUltraWide ? 0.5 : 1))).plLabel(11, tracking: 0.1)
+                    if model.showDecisionTarget {
+                        Text(visualDiagnostic).font(.caption2.monospacedDigit()).lineLimit(2)
+                    }
                 }
+                .foregroundStyle(PL.paper)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(PL.ground.opacity(0.55))
+                .padding(.top, diagnosticTop).padding(.horizontal, 20)
+                .allowsHitTesting(false)
             }
-            .foregroundStyle(PL.paper)
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(PL.ground.opacity(0.55))
-            .padding(.top, diagnosticTop).padding(.horizontal, 20)
-            .allowsHitTesting(false)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
