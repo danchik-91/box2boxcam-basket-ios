@@ -1485,6 +1485,29 @@ final class DockKitModel: ObservableObject {
         controller = newController
         newController.prepareManualControl()
         observeMotion(accessory, token: connectionEpoch)
+        levelCameraOnConnect()
+    }
+
+    /// Tilt kept from the last court marking (radians, positive up); level (0) before any marking.
+    private var framingElevation: Double {
+        get { UserDefaults.standard.object(forKey: "courtFramingElevation") as? Double ?? 0 }
+        set { UserDefaults.standard.set(newValue, forKey: "courtFramingElevation") }
+    }
+
+    /// 16 Dec 2026 (Danil): at every start the phone pointed up or down. Once the gimbal is
+    /// connected and idle, tilt the camera to the framing of the last court marking (level if none),
+    /// using the phone's attitude; the pan stays where it is.
+    private func levelCameraOnConnect() {
+        Task { [weak self] in
+            // Attitude and motors need a moment after connecting.
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            guard let self, !self.isFollowing, self.calibrationStep == .idle, !self.isTurningCamera,
+                  let axis = self.attitude.axis() else { return }
+            let elevation = self.framingElevation
+            self.appendLog(String(format: "Gimbal connected: camera tilted to %.0f° (level %@).", elevation * 180 / .pi,
+                                  self.pitchCalibration == nil ? "before marking" : "of the last court marking"))
+            self.turnCamera(to: axis.azimuth, elevation: elevation, then: nil)
+        }
     }
 
     private func detach() async {
@@ -1771,7 +1794,7 @@ extension DockKitModel {
     func parkOnCentreLine(_ reason: String = "Delayed start") {
         if isFollowing { stop(message: reason + ": camera on the centre line") }
         if let court = pitchCalibration {
-            turnCamera(to: court.centerAzimuth, then: nil)
+            turnCamera(to: court.centerAzimuth, elevation: framingElevation, then: nil)
             appendLog(reason + ": camera turned to the centre line, tracking off.")
         }
     }
@@ -1957,6 +1980,10 @@ extension DockKitModel {
             return
         }
         centerLineAzimuth = axis.azimuth
+        // The tilt the centre line was framed with: restored on the centre line and when the gimbal
+        // connects next time.
+        let elevation = asin(max(-1, min(1, axis.z / max(1e-9, axis.length))))
+        if elevation.isFinite, abs(elevation) < 0.6 { framingElevation = elevation }
         calibrationStep = .leftGoal
         calibrationMessage = "Centre line marked. Turning left…"
         appendLog(String(format: "Court calibration: centre line at azimuth %.1f°.", axis.azimuth * 180 / .pi))
